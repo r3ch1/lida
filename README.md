@@ -10,7 +10,8 @@ A local-first personal backlog for working with AI coding agents: Claude Code, C
 
 - **Tasks are markdown files** with YAML frontmatter, one per file, in a local git repo (`~/lida`). You can read and edit them by hand, and every change is a commit, so the git history is the audit trail.
 - **The `lida` CLI is the only writer.** It changes task files and runs git, and every command takes `--json` so an agent can read its output.
-- **Agent-agnostic by design.** Routines (morning plan, pick up a task, finish a task, end of day) are plain-text instructions that any agent can follow, installed in each agent's own format: skills or slash commands, prompts, `AGENTS.md`. Sources are plain executables (JSON in, JSON out), so they work from any agent, a script, or cron. Switching agents changes nothing in your data or the CLI.
+- **Agent-agnostic by design.** Routines (morning plan, pick up a task, finish a task, end of day) are plain-text instructions that any agent can follow, installed in each agent's own format: skills or slash commands, prompts, `AGENTS.md`. Switching agents changes nothing in your data or the CLI.
+- **Bring your own sources.** lida ships no integrations. Each source in the config points to your own skill or executable, kept outside this repo, so it can hold whatever it needs (org names, credentials, client rules). The only contract is the output: tasks in a fixed JSON format, validated by `lida import` against a published JSON Schema (coming in phase 3).
 - **Parallel work is the point.** Several tasks can be in progress at once. Each one has the same branch name in every repo it touches, each in its own worktree, so your main checkouts are never disturbed.
 
 ## Install

@@ -6,12 +6,12 @@ Dez 17, 2026
 
 A Lida é um backlog pessoal local que guia o dia de trabalho com um agente de IA de código (Claude Code, Codex, Gemini CLI, Cursor ou qualquer outro com acesso a shell). Ela puxa tarefas de fontes como Azure DevOps e Trello, cria uma branch por tarefa nos repos certos e devolve status e comentários à origem.
 
-É agnóstica de agente: todo o estado vive em arquivos e numa CLI, as fontes são executáveis e o agente só orquestra a partir de rotinas escritas em texto. Trocar de agente não muda nada nos dados nem na CLI.
+É agnóstica de agente: todo o estado vive em arquivos e numa CLI, e o agente só orquestra a partir de rotinas escritas em texto. As fontes são skills (ou executáveis) do próprio usuário, que ficam fora do repo e só precisam devolver as tarefas num formato fixo. Trocar de agente não muda nada nos dados nem na CLI.
 
 **Dentro do MVP**
 
 - Backlog local com uma tarefa por arquivo, associada a um ou mais repos e com branch própria
-- Fontes configuráveis (Azure DevOps, Trello, manual), cada uma ligada a um executável adaptador
+- Fontes configuráveis (Azure DevOps, Trello, manual), cada uma ligada a uma skill ou executável que devolve o formato padrão
 - Rotina diária: `/bom-dia`, `/pegar`, `/concluir`, `/fim-do-dia`, `/nova`
 - Branch e worktree por tarefa em cada repo associado
 - Atualização da origem ao iniciar e concluir, sempre com confirmação
@@ -30,10 +30,10 @@ A Lida é um backlog pessoal local que guia o dia de trabalho com um agente de I
 O sistema tem três camadas:
 
 1. **Rotinas:** arquivos de instrução que o agente segue (`/bom-dia`, `/pegar`...). Decidem o que fazer e conversam com você.
-2. **Adaptadoras:** executáveis, um por tipo de fonte, que falam com a origem (Azure, Trello) e devolvem JSON normalizado.
-3. **CLI `lida`:** a única que grava estado ou mexe no git. O dado normalizado da origem entra no backlog pelo `lida import`.
+2. **Fontes:** skills ou executáveis do usuário, um por origem (Azure, Trello), que falam com a origem e devolvem as tarefas no formato do contrato. Ficam fora do repo da Lida e podem conter o que for preciso (org, board, credenciais, regras do cliente), porque a Lida só enxerga a saída.
+3. **CLI `lida`:** a única que grava estado ou mexe no git. As tarefas da fonte entram no backlog pelo `lida import`, que valida o formato.
 
-Como as adaptadoras e a CLI são programas comuns, qualquer agente com shell consegue usar, e dá para rodar tudo à mão ou num cron.
+O ponto de acoplamento é só o formato dos dados. A CLI é um programa comum, então qualquer agente com shell consegue usar, e uma fonte escrita como executável roda até sem agente, à mão ou num cron.
 
 ## Modelo de dados
 
@@ -95,13 +95,13 @@ profiles:
   pessoal:  [trello-pessoal, manual]
 sources:
   - id: azure-trabalho
-    adapter: lida-src-azure
+    skill: minha-skill-azure      # skill do usuário, executada pelo agente
     query: { assigned_to: me, states: [New, Active] }
     on_start: { status: Active }
     on_done:  { status: Resolved, comment: true }
     repos_by_area: { "Projeto\\Web": [web], "Projeto\\API": [api] }
   - id: trello-time
-    adapter: lida-src-trello
+    adapter: ~/bin/trello-tasks   # ou um executável, que roda até sem agente
     query: { board: Dev, lists: [To Do, Doing], member: me }
     on_start: { move_to: Doing }
     on_done:  { move_to: Done, comment: true }
@@ -136,7 +136,16 @@ Cada comando que muda estado faz um commit automático em `~/lida` (`lida: start
 
 ## Contrato das fontes
 
-Cada tipo de fonte tem um executável adaptador (`lida-src-azure`, `lida-src-trello`) com três operações. Ele lê a entrada em JSON pelo stdin e escreve JSON no stdout, então pode ser escrito em qualquer linguagem e chamado por qualquer agente, script ou cron.
+A Lida não traz integrações prontas. Cada fonte no config aponta para algo do próprio usuário, de um destes dois jeitos:
+
+- **`skill: <nome>`:** uma skill (ou prompt, ou comando) do agente. A rotina pede ao agente para executá-la, e a skill tem que devolver o JSON do contrato, que vai para o `lida import`. É o caminho natural para reaproveitar skills que já existem: basta acrescentar a elas um modo que devolve esse formato.
+- **`adapter: <executável>`:** um programa que lê a entrada em JSON pelo stdin e escreve JSON no stdout. Pode ser escrito em qualquer linguagem e roda sem agente.
+
+Em qualquer dos dois, a skill ou o executável fica fora do repo da Lida e pode conter detalhes sensíveis (org, projeto, board, onde está a credencial, regras do cliente). A Lida só enxerga a saída.
+
+**O contrato é um JSON Schema** publicado no repo (`schema/`). O `lida import` valida toda entrada contra ele e rejeita o que não bater, com uma mensagem dizendo qual item e qual campo estão errados. O `lida schema` imprime o schema, para servir de referência a quem escreve uma skill. O schema também limita o que entra no `~/lida`: só os campos do contrato, nada além.
+
+Cada fonte responde a três operações:
 
 | Operação | Entrada | Saída |
 | --- | --- | --- |
@@ -161,29 +170,31 @@ Cada tipo de fonte tem um executável adaptador (`lida-src-azure`, `lida-src-tre
 ]
 ```
 
-- A adaptadora chama a API da origem direto (REST, JSON) em vez de interpretar a saída de texto de outra ferramenta.
-- `priority` é mapeada para a escala de 1 a 4 dentro de cada adaptadora.
+- De preferência a fonte monta o JSON a partir da API da origem (REST, JSON), e não interpretando texto, que muda com o tempo.
+- `priority` é mapeada para a escala de 1 a 4 dentro de cada fonte.
+- `description` é um resumo curto. A fonte não deve mandar dados pessoais (nome, e-mail de quem abriu o ticket): o que entra aqui vai parar no `~/lida`.
 - `repos_hint` é opcional: vem de tag, área ou label, usando um mapa no config (`repos_by_area`).
-- As credenciais de cada fonte ficam num arquivo próprio fora do repo (`~/.config/<fonte>/env`, permissão 600), lido pela adaptadora. Nunca no `config.yaml` e nunca no chat com o agente.
-- Adicionar uma fonte nova significa escrever uma adaptadora e incluir um bloco no config, sem mexer nas rotinas nem na CLI.
+- As credenciais de cada fonte ficam num arquivo próprio fora do repo (`~/.config/<fonte>/env`, permissão 600), lido pela skill ou pelo executável. Nunca no `config.yaml` e nunca no chat com o agente.
+- Adicionar uma fonte nova significa escrever (ou adaptar) uma skill ou executável e incluir um bloco no config, sem mexer nas rotinas nem na CLI.
+- O repo pode trazer uma fonte de exemplo genérica, como modelo, mas não as integrações reais de ninguém.
 - Uma fonte que falhar não derruba o `/bom-dia`: ela aparece como “indisponível” e as outras seguem.
 
 ## Rotinas do agente
 
-As rotinas são arquivos de instrução em texto, versionados no repo da Lida (`routines/`) e instalados em cada agente no formato dele: skills ou slash commands no Claude Code, prompts ou `AGENTS.md` em outros. Elas usam só a CLI e as adaptadoras e não conhecem Azure nem Trello diretamente.
+As rotinas são arquivos de instrução em texto, versionados no repo da Lida (`routines/`) e instalados em cada agente no formato dele: skills ou slash commands no Claude Code, prompts ou `AGENTS.md` em outros. Elas usam só a CLI e as fontes do config e não conhecem Azure nem Trello diretamente.
 
 **`/bom-dia [perfil]`**
 
 1. `lida day open`, que também traz o que ficou pendente ontem.
 2. Mostra primeiro o painel do que está aberto (`lida list --status doing`).
-3. Para cada fonte do perfil, chama o `list` da adaptadora e passa o resultado para `lida import`.
+3. Para cada fonte do perfil, executa o `list` da skill ou do executável e passa o resultado para `lida import`. Se a validação falhar, mostra o erro e segue com as outras fontes.
 4. Mostra a lista agrupada: pendentes de ontem, novas, alteradas na origem e o restante do backlog, cada grupo ordenado por prioridade.
 5. Você escolhe. O agente roda `lida plan <ids>` e pergunta os repos das tarefas que ainda não têm nenhum.
 
 **`/pegar <id>`**
 
 1. `lida start <id>` cria as branches e worktrees. As outras tarefas em andamento continuam em `doing`.
-2. Chama o `start` da adaptadora para mover o item na origem. Não pede confirmação, porque a mudança é previsível e fácil de desfazer.
+2. Chama o `start` da fonte para mover o item na origem. Não pede confirmação, porque a mudança é previsível e fácil de desfazer.
 3. Abre o contexto da tarefa e o caminho das worktrees para você começar.
 
 **`/concluir <id>`**
@@ -239,17 +250,18 @@ São cinco fases, e cada uma já é usável quando termina. A fase 2 já cobre o
 
 ### Fase 3: importação e primeira fonte
 
-`lida import` com deduplicação e a adaptadora `lida-src-azure` com as três operações.
+JSON Schema do contrato, `lida schema`, `lida import` com validação e deduplicação, e a primeira fonte real: uma skill de Azure já existente ganhando o modo que devolve o formato.
 
+- [ ] Uma entrada fora do schema é rejeitada com mensagem que aponta o item e o campo
 - [ ] Importar duas vezes a mesma lista não duplica tarefas
 - [ ] Item alterado na origem aparece como “alterado” no `/bom-dia`
 - [ ] `/pegar` move o item para o estado de início e `/concluir` comenta e muda o estado final, com confirmação
 
 ### Fase 4: segunda fonte e perfis
 
-Adaptadora `lida-src-trello` e `/bom-dia <perfil>`.
+Fonte do Trello e `/bom-dia <perfil>`.
 
-- [ ] Trello entra só pelo config e pela adaptadora, sem mudar a CLI nem as rotinas
+- [ ] Trello entra só pelo config e pela skill ou executável, sem mudar a CLI nem as rotinas
 - [ ] Uma fonte fora do ar não impede o `/bom-dia` de mostrar as outras
 
 ### Fase 5: acabamento
@@ -266,7 +278,7 @@ Arquivamento das concluídas, `lida stats` simples (concluídas por semana) e do
 | Armazenamento | Markdown com frontmatter em git | SQLite, se as consultas ficarem pesadas |
 | Agente | **Qualquer um com shell.** Nada no código depende de um agente específico | — |
 | Como o agente chama a CLI | Shell direto com `--json` | Um servidor MCP sobre a CLI, para clientes sem shell |
-| Adaptadoras de fonte | Executáveis com JSON no stdin e no stdout | Skills de um agente específico (descartado: amarra a um agente) |
+| Fontes de tarefas | Skills ou executáveis do usuário, fora do repo, referenciados no config. O contrato é um JSON Schema validado pelo `lida import` | Integrações prontas dentro do repo (descartado: exporia detalhes internos e amarraria a Lida a cada origem) |
 | Onde ficam as rotinas | Versionadas em `routines/` no repo da Lida e instaladas em cada agente | Escritas direto na pasta de um agente |
 | Repos de uma tarefa importada | Mapa no config (área ou board para repos); o `/bom-dia` pergunta o que faltar | Sempre perguntar |
 | Comentário de progresso no fim do dia | Opcional, perguntado tarefa a tarefa | Sempre ou nunca |
@@ -275,7 +287,7 @@ Arquivamento das concluídas, `lida stats` simples (concluídas por semana) e do
 
 Questões respondidas (2026-12-17):
 
-- **Formato das integrações existentes.** As ferramentas que o autor já usa para ler Azure e Trello devolvem texto para leitura humana, mas as APIs por trás devolvem JSON. Por isso as adaptadoras chamam a API direto. No Trello, a prioridade pode vir em texto livre dentro da descrição e precisa ser mapeada pela adaptadora.
+- **Formato das integrações existentes.** As skills que o autor já usa para ler Azure e Trello devolvem texto para leitura humana, mas as APIs por trás devolvem JSON. Em vez de a Lida interpretar esse texto, as skills ganham um modo que devolve o JSON do contrato. No Trello, a prioridade pode vir em texto livre dentro da descrição e precisa ser mapeada pela skill.
 - **Tarefas em paralelo.** Várias tarefas podem estar em `doing` ao mesmo tempo, e esse é o objetivo da Lida. O `/pegar` não pausa as outras. Entra o `lida switch <id>`, e o `lida list --status doing` passa a ser o painel do `/bom-dia` e do `/fim-do-dia`. De quebra, o log de início e retomada com horário pode alimentar um fechamento de horas.
 
 Achados que mudam o plano:
@@ -284,13 +296,13 @@ Achados que mudam o plano:
 - **A prioridade do Azure já vai de 1 a 4**, sem conversão. No Trello, mapear `HIGH/MEDIUM/LOW` ou labels.
 - **Escrita na origem precisa de permissão própria.** Ferramentas de leitura costumam usar tokens só de leitura. O `start` e o `done` precisam de um token com escrita, guardado à parte.
 - **Dados de cliente no `~/lida`.** Itens de trabalho podem trazer dados de clientes e dados pessoais de quem abriu o ticket. Regra: o `~/lida` é um git só local, sem remote, e o `lida import` guarda título, link e um resumo, sem copiar dados pessoais da descrição.
-- **Aprovação antes de codar.** Em algumas fontes, um item que é mudança de produto precisa de aprovação do PO antes de começar. A adaptadora pode marcar a tarefa como `blocked` com o motivo "aguardando aprovação".
+- **Aprovação antes de codar.** Em algumas fontes, um item que é mudança de produto precisa de aprovação do PO antes de começar. A fonte pode marcar a tarefa como `blocked` com o motivo "aguardando aprovação".
 
 ## Por que Node (decidido em 2026-12-17)
 
 A CLI fica em TypeScript rodando no Node 22.18+, que executa `.ts` direto, sem etapa de build. Alternativas avaliadas:
 
-- **Shell:** descartado para a CLI. Editar frontmatter YAML com `sed`, gerar JSON com `jq`, deduplicar no `import` e orquestrar worktrees em vários repos quebra em silêncio com um título contendo `:` ou aspas, e é difícil de testar. Serve bem para as adaptadoras, que são finas (um `curl` e um formato). Nos projetos semelhantes, só o gerenciador de worktree (`gtr`) é em shell; nenhum que guarda estado de tarefa é.
+- **Shell:** descartado para a CLI. Editar frontmatter YAML com `sed`, gerar JSON com `jq`, deduplicar no `import` e orquestrar worktrees em vários repos quebra em silêncio com um título contendo `:` ou aspas, e é difícil de testar. Serve bem para fontes escritas como executável, que são finas (um `curl` e um formato). Nos projetos semelhantes, só o gerenciador de worktree (`gtr`) é em shell; nenhum que guarda estado de tarefa é.
 - **Rust:** binário único, tipos fortes e bom para aprender. Mas é mais lento de escrever justo enquanto o formato ainda muda, e o YAML em Rust está sem dono (o `serde_yaml` foi descontinuado). A velocidade não pesa: a CLI em Node leva cerca de 70 ms por chamada.
 - **Go:** é a melhor opção se um dia o projeto for compilado. Gera binário único, compila rápido, tem YAML maduro e a curva de aprendizado é menor que a do Rust. É a escolha mais comum entre os rastreadores de tarefas em git (dstask, beads, claude-squad).
 
@@ -309,7 +321,7 @@ Fragilidades conhecidas e como resolver:
 
 ## Projetos semelhantes (referência)
 
-A Lida é própria de propósito: o núcleo é simples, e é mais fácil fazer algo do jeito que o autor trabalha do que se adaptar ao fluxo de outra pessoa. Nenhum dos projetos abaixo junta multi-repo, uma worktree por tarefa, adaptadoras de fonte e independência de agente. Ficam como fonte de ideias. Linguagens conferidas na API do GitHub em 2026-12-17.
+A Lida é própria de propósito: o núcleo é simples, e é mais fácil fazer algo do jeito que o autor trabalha do que se adaptar ao fluxo de outra pessoa. Nenhum dos projetos abaixo junta multi-repo, uma worktree por tarefa, fontes plugáveis por contrato e independência de agente. Ficam como fonte de ideias. Linguagens conferidas na API do GitHub em 2026-12-17.
 
 | Projeto | Linguagem | O que é | O que vale olhar |
 | --- | --- | --- | --- |
@@ -329,9 +341,10 @@ O padrão geral: quem prioriza iterar rápido e integrar com agentes usa TypeScr
 
 | Risco | Mitigação |
 | --- | --- |
-| A saída da adaptadora varia de um dia para outro | Contrato JSON validado por schema dentro do `lida import`, que rejeita o que não bater |
+| A saída de uma fonte (principalmente skill, que passa por um modelo) varia de um dia para outro | Contrato JSON validado por schema dentro do `lida import`, que rejeita o que não bater e diz o porquê |
+| Dado sensível vazando da fonte para o `~/lida` | O schema só aceita os campos do contrato; a skill manda um resumo, não a descrição inteira |
 | Status local e status na origem se desencontram | A origem manda no status. O `/bom-dia` mostra a divergência e pergunta qual vale |
 | Comentário enviado errado para o cliente | Toda escrita na origem, exceto o `start`, passa por confirmação com o texto visível |
-| Rotinas presas a um agente | Rotinas em texto simples, versionadas no repo, que só usam a CLI e as adaptadoras. Testar em pelo menos dois agentes |
+| Rotinas presas a um agente | Rotinas em texto simples, versionadas no repo, que só usam a CLI e as fontes do config. Testar em pelo menos dois agentes |
 | Worktrees esquecidas ocupando disco | `/fim-do-dia` sugere `lida clean` e o `lida list --stale` mostra as antigas |
 | Escopo crescer até virar uma plataforma | Nada de interface fora do MVP. Cada fase precisa estar em uso antes de começar a seguinte |
