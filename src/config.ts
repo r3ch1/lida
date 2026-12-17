@@ -3,9 +3,15 @@ import { join } from "node:path";
 import { parse } from "yaml";
 import { LidaError, expandHome } from "./util.ts";
 
+/**
+ * A task source. lida ships no integrations: each source points to the user's own
+ * skill (run by the agent) or executable (JSON in, JSON out), kept outside this repo.
+ * Exactly one of `skill` or `adapter` must be set.
+ */
 export interface SourceConfig {
   id: string;
-  adapter: string;
+  skill?: string;
+  adapter?: string;
   query?: Record<string, unknown>;
   on_start?: Record<string, unknown>;
   on_done?: Record<string, unknown>;
@@ -41,10 +47,12 @@ branch_pattern: "feat/{id}-{slug}"
 profiles:
   personal: [manual]
 
-# External sources, each backed by an adapter executable (JSON in, JSON out)
+# External sources. Each points to your own skill or executable, which must
+# return tasks in the lida import format (see "lida schema", coming in phase 3)
 sources: []
 #  - id: azure-work
-#    adapter: lida-src-azure
+#    skill: my-azure-skill        # a skill your agent runs, or:
+#    # adapter: ~/bin/azure-tasks  # an executable (JSON in, JSON out)
 #    query: { assigned_to: me, states: [New, In Progress, On Hold] }
 #    on_start: { status: In Progress }
 #    on_done:  { status: Ready For Testing, comment: true }
@@ -74,6 +82,10 @@ export function loadConfig(home: string): Config {
   if (!Array.isArray(sources)) throw new LidaError("config.yaml: sources must be a list");
   for (const s of sources) {
     if (!s || typeof s.id !== "string") throw new LidaError("config.yaml: every source needs an id");
+    const kinds = [s.skill, s.adapter].filter((v) => typeof v === "string" && v.trim());
+    if (kinds.length !== 1) {
+      throw new LidaError(`config.yaml: source "${s.id}" needs exactly one of "skill" or "adapter"`);
+    }
   }
   return {
     repos,

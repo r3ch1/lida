@@ -92,3 +92,14 @@ test("commands before init tell you to run lida init", () => {
   assert.equal(r.code, 1);
   assert.match(r.err, /lida init/);
 });
+
+test("each source needs exactly one of skill or adapter", () => {
+  const write = (sources: string) =>
+    writeFileSync(join(home, "config.yaml"), `repos: {}\nsources:\n${sources}`);
+  write("  - { id: azure, skill: my-azure-skill }\n  - { id: trello, adapter: ~/bin/trello-tasks }\n");
+  assert.equal(lida("list").code, 0);
+  write("  - { id: azure }\n");
+  assert.match(lida("list").err, /exactly one of "skill" or "adapter"/);
+  write("  - { id: azure, skill: a, adapter: b }\n");
+  assert.match(lida("list").err, /exactly one of "skill" or "adapter"/);
+});
