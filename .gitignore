@@ -1,0 +1,4 @@
+node_modules/
+
+# Versões locais com detalhes internos (não publicar)
+*.local.md
