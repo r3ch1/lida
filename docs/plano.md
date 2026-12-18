@@ -80,7 +80,7 @@ O conteúdo gerado pela CLI (seções e linhas do log) é em inglês, como o res
 
 **Dia (`days/2026-12-17.md`)**
 
-O arquivo do dia guarda as tarefas escolhidas no `/bom-dia`, o que foi concluído, o que ficou para amanhã e os bloqueios, com um resumo curto escrito no `/fim-do-dia`.
+O arquivo do dia guarda as tarefas escolhidas no `/bom-dia`, o que foi concluído, o que ficou para amanhã e os bloqueios, com um resumo curto escrito no `/fim-do-dia`. As listas ficam no frontmatter e o corpo é gerado a partir delas. O `day close` registra as pendentes no próprio dia, e o próximo `day open` traz como "carried over" o que ainda está em `today` ou `doing`, sem precisar saber qual é o próximo dia útil.
 
 **Config (`config.yaml`)**
 
@@ -219,12 +219,12 @@ Cria uma tarefa manual ou derivada de outra (`--parent`). Por padrão fica só l
 
 Uma tarefa usa o mesmo nome de branch em todos os repos associados, cada um com a sua worktree. Assim os PRs ficam fáceis de amarrar, o checkout principal de cada repo nunca é tocado e várias tarefas andam em paralelo sem conflito.
 
-- Caminho: `{worktrees_dir}/{repo}/{id}`, por exemplo `~/code/.worktrees/api/LD-0042`.
+- Caminho: uma pasta por tarefa, `{worktrees_dir}/{id}/{repo}`, por exemplo `~/code/.worktrees/LD-0042/api`. Assim a pasta `~/code/.worktrees/LD-0042` junta todos os repos da tarefa e é onde se abre o agente. (Mudado em 2026-12-18: o layout `{repo}/{id}` não dava uma pasta única para tarefas com mais de um repo.)
 - Base: `origin/<default branch>` depois de um `git fetch`. Se quiser outra base, use `--base` no `lida start`.
 - Se a branch já existir localmente ou no remoto, a CLI reaproveita a branch e não recria.
 - O `lida start` copia os arquivos ignorados que a worktree precisa (`.env`, configurações locais do agente) conforme um padrão configurável por repo.
 - No WSL, os repos e as worktrees ficam no sistema de arquivos do Linux (`~/code`), não em `/mnt/c`, porque o git fica muito lento no disco do Windows.
-- Para trabalhar na tarefa, você abre o seu agente na worktree ou num diretório que inclua as worktrees de todos os repos da tarefa.
+- Para trabalhar na tarefa, você abre o seu agente na pasta da tarefa (`task_dir` no `--json` do `start`, `switch` e `show`). O `lida clean` remove a pasta quando ela fica vazia.
 
 ## Fases de implementação
 
@@ -242,11 +242,11 @@ São cinco fases, e cada uma já é usável quando termina. A fase 2 já cobre o
 
 `lida start`, `switch`, `link`, `clean`, `day open/close`, `plan`, mais as rotinas `/bom-dia` (só com a fonte manual), `/pegar`, `/concluir` e `/fim-do-dia`.
 
-- [ ] `lida start` em uma tarefa com 2 repos cria 2 worktrees com a mesma branch
-- [ ] Rodar `lida start` duas vezes não quebra nada
-- [ ] Duas tarefas em `doing` ao mesmo tempo, com `lida switch` entre elas
-- [ ] Um dia completo com tarefas manuais, do `/bom-dia` ao `/fim-do-dia`, sem editar arquivo à mão
-- [ ] As rotinas funcionam em pelo menos dois agentes diferentes
+- [x] `lida start` em uma tarefa com 2 repos cria 2 worktrees com a mesma branch
+- [x] Rodar `lida start` duas vezes não quebra nada
+- [x] Duas tarefas em `doing` ao mesmo tempo, com `lida switch` entre elas
+- [x] Um dia completo com tarefas manuais, do `/bom-dia` ao `/fim-do-dia`, sem editar arquivo à mão (validado no Claude Code em 2026-12-18)
+- [ ] As rotinas funcionam em pelo menos dois agentes diferentes (Claude Code validado; falta o segundo, por exemplo o Codex)
 
 ### Fase 3: importação e primeira fonte
 
