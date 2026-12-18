@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { type Config, EXAMPLE_CONFIG, loadConfig } from "./config.ts";
+import { type Day, addUnique, previousDay, readDay, writeDay } from "./day.ts";
 import { commit, git } from "./git.ts";
 import { Store, writeIfMissing } from "./store.ts";
 import {
@@ -10,6 +11,9 @@ import {
   appendLog, isStatus, newBody, normalizeId, parsePriority, serializeTask,
 } from "./task.ts";
 import { LidaError, logStamp, nowIso, slugify, today, lidaHome } from "./util.ts";
+import {
+  type WorktreeResult, ensureWorktree, removeTaskDirIfEmpty, removeWorktree, taskDir, worktreeChanges, worktreePath,
+} from "./worktree.ts";
 
 const HELP = `lida: local personal backlog
 
@@ -24,6 +28,14 @@ Usage: lida <command> [options] [--json]
   status <id> <status>                   change status (${STATUSES.join(" | ")})
   note <id> "text"                       append a line to the task log
   done <id>                              mark as done and warn about worktrees with uncommitted changes
+
+  plan <id...>                           put tasks in today's plan (status today)
+  start <id> [--base ref]                create the branch and a worktree in each repo, status doing
+  switch <id>                            show where a task in progress lives and log "resumed"
+  link <id> --repos a,b                  add repos to a task (and worktrees, if it was started)
+  clean <id> [--force]                   remove the worktrees of a finished task, keeping the branch
+  day open                               open today's file and list what was left unfinished
+  day close [--summary "text"]           record what was done, what continues and what is blocked
 
 Data lives in $LIDA_HOME (default ~/lida). Every command that changes state commits there.
 `;
@@ -147,7 +159,22 @@ function cmdList(ctx: Ctx, opts: Record<string, unknown>): Out {
 function cmdShow(ctx: Ctx, args: string[]): Out {
   requireArgs(args, 1, "show <id>");
   const task = ctx.store.read(normalizeId(args[0]));
-  return { human: serializeTask(task).trimEnd(), data: { ...task.meta, body: task.body } };
+  const worktrees = worktreeStatus(ctx, task);
+  return {
+    human: serializeTask(task).trimEnd(),
+    data: { ...task.meta, task_dir: taskDir(ctx.config, task.meta.id), worktrees, body: task.body },
+  };
+}
+
+/** Where each worktree of the task is, whether it exists and how many uncommitted changes it has. */
+function worktreeStatus(ctx: Ctx, task: Task) {
+  return task.meta.repos.map((repo) => {
+    const changes = worktreeChanges(ctx.config, repo, task.meta.id);
+    return {
+      repo, path: worktreePath(ctx.config, repo, task.meta.id),
+      exists: changes !== null, uncommitted: changes?.length ?? 0,
+    };
+  });
 }
 
 function cmdStatus(ctx: Ctx, args: string[]): Out {
@@ -178,10 +205,8 @@ function cmdNote(ctx: Ctx, args: string[]): Out {
 function dirtyWorktrees(ctx: Ctx, task: Task): { repo: string; path: string; changes: string[] }[] {
   const dirty = [];
   for (const repo of task.meta.repos) {
-    const path = join(ctx.config.worktrees_dir, repo, task.meta.id);
-    if (!existsSync(path)) continue;
-    const changes = git(path, ["status", "--porcelain"]).split("\n").filter(Boolean);
-    if (changes.length) dirty.push({ repo, path, changes });
+    const changes = worktreeChanges(ctx.config, repo, task.meta.id);
+    if (changes?.length) dirty.push({ repo, path: worktreePath(ctx.config, repo, task.meta.id), changes });
   }
   return dirty;
 }
@@ -199,6 +224,286 @@ function cmdDone(ctx: Ctx, args: string[]): Out {
   touch(task, `completed (${from} -> done)`);
   save(ctx, task, `done ${task.meta.id}`);
   return { human: [`${task.meta.id} completed.`, ...warn].join("\n"), data: { ...task.meta, dirty } };
+}
+
+// ---------------------------------------------------------------- worktrees
+
+/** Creates (or reuses) the task's worktree in each repo. Errors per repo are collected, not thrown. */
+function ensureWorktrees(ctx: Ctx, task: Task, repos: string[], base?: string) {
+  const branch = task.meta.branch ?? branchName(ctx, task.meta.id, task.meta.title);
+  task.meta.branch = branch;
+  const worktrees: WorktreeResult[] = [];
+  const errors: string[] = [];
+  for (const repo of repos) {
+    try {
+      worktrees.push(ensureWorktree(ctx.config, repo, task.meta.id, branch, base));
+    } catch (e) {
+      if (!(e instanceof LidaError)) throw e;
+      errors.push(e.message);
+    }
+  }
+  return { worktrees, errors };
+}
+
+function describeWorktrees(worktrees: WorktreeResult[]): string[] {
+  return worktrees.flatMap((w) => [
+    `  ${w.repo}: ${w.path} (${w.created ? `new, from ${w.from}` : "existing"})`,
+    ...(w.copied.length ? [`    copied: ${w.copied.join(", ")}`] : []),
+    ...w.warnings.map((x) => `  warning: ${x}`),
+  ]);
+}
+
+function cmdStart(ctx: Ctx, args: string[], opts: Record<string, unknown>): Out {
+  requireArgs(args, 1, "start <id> [--base ref]");
+  const task = ctx.store.read(normalizeId(args[0]));
+  const id = task.meta.id;
+  if (task.meta.status === "done" || task.meta.status === "dropped") {
+    throw new LidaError(`${id} is ${task.meta.status}. Reopen it first: lida status ${id} backlog`);
+  }
+  if (!task.meta.repos.length) throw new LidaError(`${id} has no repos. Add them with: lida link ${id} --repos a,b`);
+  checkRepos(ctx, task.meta.repos);
+
+  const { worktrees, errors } = ensureWorktrees(ctx, task, task.meta.repos, opts.base as string | undefined);
+  const dir = taskDir(ctx.config, id);
+  const lines = [`${id} ${task.meta.title}`, `branch: ${task.meta.branch}`, `folder: ${dir}`, ...describeWorktrees(worktrees)];
+  if (errors.length) {
+    // Leave the status alone: what was created stays, and running start again picks up from there.
+    const message = [...lines, ...errors.map((e) => `error: ${e}`), `${id} was not started. Fix the above and run lida start ${id} again.`];
+    throw new LidaError(message.join("\n"));
+  }
+
+  const created = worktrees.filter((w) => w.created).map((w) => w.repo);
+  const from = task.meta.status;
+  let changed = false;
+  if (from !== "doing") {
+    task.meta.status = "doing";
+    touch(task, `started (${from} -> doing)`);
+    changed = true;
+  } else if (created.length) {
+    touch(task, `worktree created in ${created.join(", ")}`);
+    changed = true;
+  }
+  if (changed) save(ctx, task, `start ${id}`);
+  lines.push(changed ? `${id} is in progress.` : `${id} was already in progress, nothing changed.`);
+  return { human: lines.join("\n"), data: { ...task.meta, task_dir: dir, worktrees } };
+}
+
+/** "## Context" text of a task, trimmed. */
+function contextOf(task: Task): string {
+  const m = /^##\s+Context\s*\n([\s\S]*?)(?=^##\s|(?![\s\S]))/m.exec(task.body);
+  return m ? m[1].trim() : "";
+}
+
+function cmdSwitch(ctx: Ctx, args: string[]): Out {
+  requireArgs(args, 1, "switch <id>");
+  const task = ctx.store.read(normalizeId(args[0]));
+  const id = task.meta.id;
+  if (task.meta.status !== "doing") {
+    throw new LidaError(`${id} is ${task.meta.status}, not in progress. Start it with: lida start ${id}`);
+  }
+  const worktrees = worktreeStatus(ctx, task);
+  const dir = taskDir(ctx.config, id);
+  touch(task, "resumed");
+  save(ctx, task, `switch ${id}`);
+  const context = contextOf(task);
+  const log = task.body.split("\n").filter((l) => l.startsWith("- ")).slice(-5);
+  const human = [
+    `${id} ${task.meta.title}`,
+    `branch: ${task.meta.branch}`,
+    `folder: ${dir}`,
+    ...worktrees.map((w) =>
+      `  ${w.repo}: ${w.path}${w.exists ? (w.uncommitted ? ` (${w.uncommitted} uncommitted)` : "") : " (missing, run lida start)"}`),
+    ...(context ? ["", context] : []),
+    "", "Recent log:", ...log,
+  ];
+  return { human: human.join("\n"), data: { ...task.meta, task_dir: dir, context, worktrees, recent_log: log } };
+}
+
+function cmdLink(ctx: Ctx, args: string[], opts: Record<string, unknown>): Out {
+  requireArgs(args, 1, "link <id> --repos a,b");
+  const repos = splitList(opts.repos as string | undefined);
+  if (!repos.length) throw new LidaError("usage: lida link <id> --repos a,b");
+  checkRepos(ctx, repos);
+  const task = ctx.store.read(normalizeId(args[0]));
+  const id = task.meta.id;
+  const added = repos.filter((r) => !task.meta.repos.includes(r));
+  task.meta.repos = [...task.meta.repos, ...added];
+  // A task in progress gets its worktrees right away; otherwise lida start creates them.
+  const { worktrees, errors } = task.meta.status === "doing"
+    ? ensureWorktrees(ctx, task, added)
+    : { worktrees: [] as WorktreeResult[], errors: [] as string[] };
+  if (added.length) {
+    touch(task, `linked ${added.join(", ")}`);
+    save(ctx, task, `link ${id} ${added.join(",")}`);
+  }
+  const lines = [
+    added.length ? `${id} repos: ${task.meta.repos.join(", ")}` : `${id} already had ${repos.join(", ")}.`,
+    ...describeWorktrees(worktrees),
+    ...errors.map((e) => `error: ${e}`),
+  ];
+  if (errors.length) throw new LidaError([...lines, `Run lida start ${id} to retry.`].join("\n"));
+  return { human: lines.join("\n"), data: { ...task.meta, task_dir: taskDir(ctx.config, id), added, worktrees } };
+}
+
+function cmdClean(ctx: Ctx, args: string[], opts: Record<string, unknown>): Out {
+  requireArgs(args, 1, "clean <id> [--force]");
+  const task = ctx.store.read(normalizeId(args[0]));
+  const id = task.meta.id;
+  const force = Boolean(opts.force);
+  if (task.meta.status !== "done" && task.meta.status !== "dropped" && !force) {
+    throw new LidaError(`${id} is ${task.meta.status}. clean is for done or dropped tasks (or use --force).`);
+  }
+  const dirty = dirtyWorktrees(ctx, task);
+  if (dirty.length && !force) {
+    const list = dirty.map((d) => `  ${d.repo}: ${d.changes.length} uncommitted change(s) in ${d.path}`);
+    throw new LidaError([`${id} has uncommitted changes, nothing was removed:`, ...list, "Commit them, or use --force to discard."].join("\n"));
+  }
+  const removed = task.meta.repos.filter((repo) => removeWorktree(ctx.config, repo, id, force));
+  removeTaskDirIfEmpty(ctx.config, id);
+  if (removed.length) {
+    touch(task, `worktrees removed: ${removed.join(", ")}`);
+    save(ctx, task, `clean ${id}`);
+  }
+  return {
+    human: removed.length
+      ? `Removed ${id} worktrees in ${removed.join(", ")}. Branch ${task.meta.branch} was kept.`
+      : `${id} has no worktrees.`,
+    data: { ...task.meta, removed },
+  };
+}
+
+// ---------------------------------------------------------------- day and plan
+
+function dayTitle(ctx: Ctx): (id: string) => string {
+  return (id) => {
+    if (!ctx.store.exists(id)) return id;
+    const t = ctx.store.read(id);
+    return `${id} ${t.meta.title} (${t.meta.status})`;
+  };
+}
+
+function saveDay(ctx: Ctx, day: Day, tasks: Task[], message: string): void {
+  const paths = tasks.map((t) => ctx.store.rel(ctx.store.write(t)));
+  const dayFile = writeDay(ctx.store.home, day, dayTitle(ctx));
+  commit(ctx.store.home, [...paths, ctx.store.rel(dayFile)], `lida: ${message}`);
+}
+
+/**
+ * Today's day file, created if missing. `created` says whether it was just made.
+ * Working again after day close reopens the day (unless `reopen` is false, as in day close itself).
+ */
+function openDay(ctx: Ctx, reopen = true): { day: Day; created: boolean; warnings: string[] } {
+  const date = today();
+  const existing = readDay(ctx.store.home, date);
+  if (existing) {
+    if (!existing.closed || !reopen) return { day: existing, created: false, warnings: [] };
+    const warning = `${date} had been closed at ${existing.closed.slice(11, 16)}; reopened.`;
+    existing.closed = null;
+    saveDay(ctx, existing, [], `day reopen ${date}`);
+    return { day: existing, created: false, warnings: [warning] };
+  }
+  const warnings: string[] = [];
+  const prev = previousDay(ctx.store.home, date);
+  if (prev && !prev.closed) warnings.push(`${prev.date} was not closed (lida day close).`);
+  const carried = ctx.store.list()
+    .filter((t) => t.meta.status === "today" || t.meta.status === "doing")
+    .sort((a, b) => a.meta.priority - b.meta.priority || a.meta.id.localeCompare(b.meta.id))
+    .map((t) => t.meta.id);
+  const day: Day = {
+    date, opened: nowIso(), closed: null, carried_over: carried,
+    planned: [], done: [], pending: [], blocked: [], summary: null,
+  };
+  saveDay(ctx, day, [], `day open ${date}`);
+  return { day, created: true, warnings };
+}
+
+function metas(ctx: Ctx, ids: string[]) {
+  return ids.filter((id) => ctx.store.exists(id)).map((id) => ctx.store.read(id).meta);
+}
+
+function cmdDayOpen(ctx: Ctx): Out {
+  const { day, created, warnings } = openDay(ctx);
+  const doing = ctx.store.list().filter((t) => t.meta.status === "doing");
+  const blocked = ctx.store.list().filter((t) => t.meta.status === "blocked");
+  const title = dayTitle(ctx);
+  const block = (h: string, ids: string[]) => (ids.length ? [`${h}:`, ...ids.map((id) => `  ${title(id)}`)] : []);
+  const human = [
+    created ? `Opened ${day.date}.` : `${day.date} is already open.`,
+    ...warnings.map((w) => `warning: ${w}`),
+    ...block("Carried over", day.carried_over),
+    ...block("Planned", day.planned),
+    ...block("Blocked", blocked.map((t) => t.meta.id)),
+  ];
+  return {
+    human: human.join("\n"),
+    data: {
+      ...day, created, warnings,
+      carried_over_tasks: metas(ctx, day.carried_over),
+      planned_tasks: metas(ctx, day.planned),
+      doing: doing.map((t) => t.meta),
+      blocked_tasks: blocked.map((t) => t.meta),
+    },
+  };
+}
+
+function cmdDayClose(ctx: Ctx, opts: Record<string, unknown>): Out {
+  const { day } = openDay(ctx, false);
+  const date = day.date;
+  const tasks = ctx.store.list();
+  const ids = (pred: (t: Task) => boolean) => tasks.filter(pred).map((t) => t.meta.id);
+  day.done = ids((t) => t.meta.status === "done" && t.meta.updated.startsWith(date));
+  day.pending = ids((t) => t.meta.status === "today" || t.meta.status === "doing");
+  day.blocked = ids((t) => t.meta.status === "blocked");
+  if (typeof opts.summary === "string") day.summary = opts.summary.trim() || null;
+  day.closed = nowIso();
+  saveDay(ctx, day, [], `day close ${date}`);
+  const title = dayTitle(ctx);
+  const block = (h: string, list: string[]) => [`${h}:`, ...(list.length ? list.map((id) => `  ${title(id)}`) : ["  (none)"])];
+  return {
+    human: [`Closed ${date}.`, ...block("Done", day.done), ...block("Continues", day.pending), ...block("Blocked", day.blocked)].join("\n"),
+    data: {
+      ...day,
+      done_tasks: metas(ctx, day.done),
+      pending_tasks: metas(ctx, day.pending),
+      blocked_tasks: metas(ctx, day.blocked),
+    },
+  };
+}
+
+function cmdDay(ctx: Ctx, args: string[], opts: Record<string, unknown>): Out {
+  if (args[0] === "open") return cmdDayOpen(ctx);
+  if (args[0] === "close") return cmdDayClose(ctx, opts);
+  throw new LidaError('usage: lida day open | lida day close [--summary "text"]');
+}
+
+function cmdPlan(ctx: Ctx, args: string[]): Out {
+  requireArgs(args, 1, "plan <id...>");
+  const ids = [...new Set(args.flatMap((a) => splitList(a)).map(normalizeId))];
+  const tasks = ids.map((id) => ctx.store.read(id));
+  for (const t of tasks) {
+    if (t.meta.status === "done" || t.meta.status === "dropped") {
+      throw new LidaError(`${t.meta.id} is ${t.meta.status}. Reopen it first: lida status ${t.meta.id} backlog`);
+    }
+  }
+  const { day } = openDay(ctx);
+  const changed: Task[] = [];
+  for (const t of tasks) {
+    // doing stays doing; backlog and blocked become today
+    if (t.meta.status === "backlog" || t.meta.status === "blocked") {
+      const from = t.meta.status;
+      t.meta.status = "today";
+      touch(t, `planned for ${day.date} (${from} -> today)`);
+      changed.push(t);
+    }
+  }
+  const before = day.planned.length;
+  day.planned = addUnique(day.planned, ids);
+  if (changed.length || day.planned.length !== before) saveDay(ctx, day, changed, `plan ${ids.join(" ")}`);
+  const title = dayTitle(ctx);
+  return {
+    human: [`Plan for ${day.date}:`, ...day.planned.map((id) => `  ${title(id)}`)].join("\n"),
+    data: { ...day, planned_tasks: metas(ctx, day.planned) },
+  };
 }
 
 // ---------------------------------------------------------------- main
@@ -221,6 +526,9 @@ export function main(argv: string[]): number {
         context: { type: "string" },
         status: { type: "string" },
         source: { type: "string" },
+        base: { type: "string" },
+        force: { type: "boolean" },
+        summary: { type: "string" },
       },
     });
     json = Boolean(values.json);
@@ -241,6 +549,12 @@ export function main(argv: string[]): number {
       status: () => cmdStatus(ctx, args),
       note: () => cmdNote(ctx, args),
       done: () => cmdDone(ctx, args),
+      plan: () => cmdPlan(ctx, args),
+      start: () => cmdStart(ctx, args, values),
+      switch: () => cmdSwitch(ctx, args),
+      link: () => cmdLink(ctx, args, values),
+      clean: () => cmdClean(ctx, args, values),
+      day: () => cmdDay(ctx, args, values),
     };
     const handler = handlers[cmd];
     if (!handler) throw new LidaError(`unknown command: ${cmd}. See "lida help".`);
@@ -265,4 +579,11 @@ function invokedDirectly(): boolean {
     return false;
   }
 }
-if (invokedDirectly()) process.exitCode = main(process.argv.slice(2));
+if (invokedDirectly()) {
+  // The reader went away (lida list | head): the change is already committed, so just stop quietly.
+  process.stdout.on("error", (e: NodeJS.ErrnoException) => {
+    if (e.code !== "EPIPE") throw e;
+    process.exit(process.exitCode ?? 0);
+  });
+  process.exitCode = main(process.argv.slice(2));
+}

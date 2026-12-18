@@ -17,8 +17,16 @@ export interface SourceConfig {
   on_done?: Record<string, unknown>;
 }
 
+/** A repo tasks can use. In config.yaml it is either a path or { path, copy }. */
+export interface RepoConfig {
+  /** Main checkout, never touched by lida. */
+  path: string;
+  /** Ignored files or folders (relative to the repo) copied into each new worktree, like .env. */
+  copy: string[];
+}
+
 export interface Config {
-  repos: Record<string, string>;
+  repos: Record<string, RepoConfig>;
   worktrees_dir: string;
   branch_pattern: string;
   profiles: Record<string, string[]>;
@@ -36,8 +44,10 @@ export const DEFAULT_CONFIG: Config = {
 export const EXAMPLE_CONFIG = `# Repos tasks can use: name -> path of the main checkout
 repos:
   # my-repo: ~/code/my-repo
+  # with ignored files copied into each new worktree:
+  # my-api: { path: ~/code/my-api, copy: [.env, .claude/settings.local.json] }
 
-# Where worktrees go: {worktrees_dir}/{repo}/{id}
+# Where worktrees go: one folder per task, {worktrees_dir}/{id}/{repo}
 worktrees_dir: ~/code/.worktrees
 
 # Branch name for each task
@@ -58,6 +68,24 @@ sources: []
 #    on_done:  { status: Ready For Testing, comment: true }
 `;
 
+function parseRepo(name: string, value: unknown): RepoConfig {
+  if (typeof value === "string") return { path: expandHome(value), copy: [] };
+  const v = value as { path?: unknown; copy?: unknown } | null;
+  if (!v || typeof v !== "object" || typeof v.path !== "string") {
+    throw new LidaError(`config.yaml: repo "${name}" must be a path or { path, copy }`);
+  }
+  const copy = v.copy ?? [];
+  if (!Array.isArray(copy) || copy.some((c) => typeof c !== "string" || !c.trim())) {
+    throw new LidaError(`config.yaml: "copy" of repo "${name}" must be a list of paths`);
+  }
+  for (const c of copy as string[]) {
+    if (c.startsWith("/") || c.split(/[\\/]/).includes("..")) {
+      throw new LidaError(`config.yaml: "copy" of repo "${name}" must hold paths inside the repo: ${c}`);
+    }
+  }
+  return { path: expandHome(v.path), copy: copy as string[] };
+}
+
 export function loadConfig(home: string): Config {
   const file = join(home, "config.yaml");
   if (!existsSync(file)) {
@@ -73,10 +101,9 @@ export function loadConfig(home: string): Config {
     throw new LidaError("invalid config.yaml: top level must be a map");
   }
   const r = raw as Partial<Config>;
-  const repos: Record<string, string> = {};
-  for (const [name, path] of Object.entries(r.repos ?? {})) {
-    if (typeof path !== "string") throw new LidaError(`config.yaml: path of repo "${name}" must be a string`);
-    repos[name] = expandHome(path);
+  const repos: Record<string, RepoConfig> = {};
+  for (const [name, value] of Object.entries((r.repos ?? {}) as Record<string, unknown>)) {
+    repos[name] = parseRepo(name, value);
   }
   const sources = r.sources ?? [];
   if (!Array.isArray(sources)) throw new LidaError("config.yaml: sources must be a list");

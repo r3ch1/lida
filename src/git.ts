@@ -10,6 +10,15 @@ export function git(cwd: string, args: string[]): string {
   }
 }
 
+/** Like git(), but returns null instead of throwing. For probes such as "does this ref exist?". */
+export function tryGit(cwd: string, args: string[]): string | null {
+  try {
+    return git(cwd, args);
+  } catch {
+    return null;
+  }
+}
+
 /** Commits only the given paths (relative to home). Does nothing when there is no change. */
 export function commit(home: string, paths: string[], message: string): boolean {
   git(home, ["add", "-A", "--", ...paths]);

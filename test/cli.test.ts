@@ -103,3 +103,12 @@ test("each source needs exactly one of skill or adapter", () => {
   write("  - { id: azure, skill: a, adapter: b }\n");
   assert.match(lida("list").err, /exactly one of "skill" or "adapter"/);
 });
+
+test("a reader that closes the pipe early does not crash the CLI", () => {
+  for (let i = 0; i < 5; i++) json("add", `task ${i}`, "--context", "x".repeat(2000));
+  const r = spawnSync("sh", ["-c", `"${process.execPath}" "${CLI}" list --all --json | true`], {
+    encoding: "utf8", env: { ...process.env, LIDA_HOME: home },
+  });
+  assert.doesNotMatch(r.stderr, /EPIPE|Error/);
+  assert.equal(r.status, 0);
+});
