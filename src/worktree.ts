@@ -2,7 +2,7 @@ import { cpSync, existsSync, mkdirSync, readdirSync, rmdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Config } from "./config.ts";
 import { git, tryGit } from "./git.ts";
-import { LidaError } from "./util.ts";
+import { LidaError, today } from "./util.ts";
 
 export interface WorktreeResult {
   repo: string;
@@ -98,6 +98,19 @@ export function ensureWorktree(
     result.copied.push(rel);
   }
   return result;
+}
+
+/** The repos where the task's worktree is still on disk. */
+export function existingWorktrees(config: Config, repos: string[], id: string): string[] {
+  return repos.filter((repo) => existsSync(worktreePath(config, repo, id)));
+}
+
+/** Date of the last commit in the task's worktree in one repo, in local time; null when there is none. */
+export function lastCommitDate(config: Config, repo: string, id: string): string | null {
+  const path = worktreePath(config, repo, id);
+  if (!existsSync(path)) return null;
+  const seconds = tryGit(path, ["log", "-1", "--format=%ct"]);
+  return seconds ? today(new Date(Number(seconds) * 1000)) : null;
 }
 
 /** Uncommitted changes in the task's worktree in one repo; null when there is no worktree. */

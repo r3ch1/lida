@@ -121,6 +121,7 @@ A CLI é a única que altera arquivos e o git. O agente nunca edita o frontmatte
 | `lida add "título" [--repos a,b] [--parent LD-x] [--priority n]` | Cria uma tarefa manual |
 | `lida import <arquivo.json \| ->` | Recebe tarefas normalizadas de uma fonte, cria ou atualiza por `source + external_id` e devolve um resumo do que foi novo, mudou ou sumiu |
 | `lida list [--status s] [--source s] [--repo r]` | Lista tarefas |
+| `lida list --stale [--days n]` | Lista as concluídas com worktree ainda no disco e as em andamento paradas há n dias (7 por padrão) |
 | `lida show <id>` | Mostra uma tarefa |
 | `lida plan <id...>` | Marca as tarefas escolhidas como `today` e grava no arquivo do dia |
 | `lida start <id>` | Cria branch e worktree em cada repo e muda o status para `doing` |
@@ -131,6 +132,8 @@ A CLI é a única que altera arquivos e o git. O agente nunca edita o frontmatte
 | `lida link <id> --repos a,b` | Associa mais repos e cria a branch neles |
 | `lida day open \| close` | Abre ou fecha o arquivo do dia e leva o que não foi concluído para amanhã |
 | `lida clean <id>` | Remove as worktrees de uma tarefa concluída, sem apagar a branch |
+| `lida archive [--days n]` | Move as concluídas e descartadas há mais de n dias (30 por padrão) para `archive/<ano>/` (decisão [0003](decisions/0003-archive-is-a-command.md)) |
+| `lida stats [--weeks n]` | Conta as tarefas concluídas por semana |
 | `lida sources [--profile p]` | Lista as fontes do config (todas ou as de um perfil), para as rotinas montarem o pedido ao adapter |
 | `lida schema` | Imprime o JSON Schema do formato de importação |
 

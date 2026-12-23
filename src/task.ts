@@ -126,3 +126,17 @@ export function appendLog(body: string, line: string): string {
   lines.splice(insertAt, 0, entry);
   return `${lines.join("\n")}\n`;
 }
+
+/**
+ * The date a done or dropped task was finished, from the log line that recorded it: `updated`
+ * also moves with later changes (clean, note, import). Falls back to it for a task closed by hand.
+ */
+export function finishedOn(task: Task): string | null {
+  const { status, updated } = task.meta;
+  if (status !== "done" && status !== "dropped") return null;
+  const re = status === "done"
+    ? /^- (\d{4}-\d{2}-\d{2}) \d{2}:\d{2} completed \(\w+ -> done\)$/gm
+    : /^- (\d{4}-\d{2}-\d{2}) \d{2}:\d{2} status: \w+ -> dropped$/gm;
+  const last = [...task.body.matchAll(re)].at(-1);
+  return last?.[1] ?? /^\d{4}-\d{2}-\d{2}/.exec(updated)?.[0] ?? null;
+}

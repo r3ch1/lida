@@ -23,6 +23,18 @@ export function today(d = new Date()): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
+/** A 2026-12-17 date moved by a number of days (negative goes back). */
+export function addDays(date: string, days: number): string {
+  const [y, m, d] = date.split("-").map(Number);
+  return today(new Date(y, m - 1, d + days));
+}
+
+/** The Monday of the week a 2026-12-17 date falls in. */
+export function weekStart(date: string): string {
+  const [y, m, d] = date.split("-").map(Number);
+  return addDays(date, -((new Date(y, m - 1, d).getDay() + 6) % 7));
+}
+
 /** 2026-12-17T14:02:00-03:00 in local time. */
 export function nowIso(d = new Date()): string {
   const off = -d.getTimezoneOffset();

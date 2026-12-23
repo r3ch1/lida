@@ -10,12 +10,17 @@ import { IMPORT_SCHEMA } from "./schema.ts";
 import { Store, writeIfMissing } from "./store.ts";
 import {
   ID_RE, OPEN_STATUSES, STATUSES, type Status, type Task,
-  appendLog, formatId, isStatus, newBody, normalizeId, parsePriority, serializeTask,
+  appendLog, finishedOn, formatId, isStatus, newBody, normalizeId, parsePriority, serializeTask,
 } from "./task.ts";
-import { LidaError, logStamp, nowIso, slugify, today, lidaHome } from "./util.ts";
+import { LidaError, addDays, logStamp, nowIso, slugify, today, lidaHome, weekStart } from "./util.ts";
 import {
-  type WorktreeResult, ensureWorktree, removeTaskDirIfEmpty, removeWorktree, taskDir, worktreeChanges, worktreePath,
+  type WorktreeResult, ensureWorktree, existingWorktrees, lastCommitDate, removeTaskDirIfEmpty, removeWorktree, taskDir,
+  worktreeChanges, worktreePath,
 } from "./worktree.ts";
+
+const STALE_DAYS = 7;
+const ARCHIVE_DAYS = 30;
+const STATS_WEEKS = 8;
 
 const HELP = `lida: local personal backlog
 
@@ -25,7 +30,9 @@ Usage: lida <command> [options] [--json]
   add "title" [--repos a,b] [--parent LD-x] [--priority n] [--context "text"]
                                          create a manual task
   list [--status s,s] [--source s] [--repo r] [--all]
-                                         list tasks (open ones by default)
+                                         list tasks (open ones by default; --all adds finished and archived)
+  list --stale [--days n]                finished tasks with worktrees on disk, and tasks in progress
+                                         with no activity for n days (default ${STALE_DAYS})
   show <id>                              show a task
   status <id> <status>                   change status (${STATUSES.join(" | ")})
   note <id> "text"                       append a line to the task log
@@ -38,6 +45,9 @@ Usage: lida <command> [options] [--json]
   clean <id> [--force]                   remove the worktrees of a finished task, keeping the branch
   day open                               open today's file and list what was left unfinished
   day close [--summary "text"]           record what was done, what continues and what is blocked
+
+  archive [--days n]                     move tasks finished more than n days ago (default ${ARCHIVE_DAYS}) to archive/<year>/
+  stats [--weeks n]                      tasks done per week, for the last n weeks (default ${STATS_WEEKS})
 
   sources [--profile p]                  list the configured sources (all, or those of a profile)
   import <file.json | -> [--source s]    create or update tasks from a source's output (- reads stdin)
@@ -70,9 +80,22 @@ function touch(task: Task, logLine?: string): void {
   if (logLine) task.body = appendLog(task.body, `${logStamp()} ${logLine}`);
 }
 
-function save(ctx: Ctx, task: Task, message: string): void {
-  const path = ctx.store.write(task);
-  commit(ctx.store.home, [ctx.store.rel(path)], `lida: ${message}`);
+/** `moved` holds the paths of a file that changed folder, so the commit records both sides. */
+function save(ctx: Ctx, task: Task, message: string, moved: string[] = []): void {
+  const paths = new Set([ctx.store.write(task), ...moved]);
+  commit(ctx.store.home, [...paths].map((p) => ctx.store.rel(p)), `lida: ${message}`);
+}
+
+function byPriority(a: Task, b: Task): number {
+  return a.meta.priority - b.meta.priority || a.meta.id.localeCompare(b.meta.id);
+}
+
+function parseCount(value: unknown, option: string, fallback: number, min: number): number {
+  if (value === undefined) return fallback;
+  if (!/^\d{1,4}$/.test(value as string) || Number(value) < min) {
+    throw new LidaError(`invalid ${option}: "${value}" (use a whole number, ${min} or more)`);
+  }
+  return Number(value);
 }
 
 function oneLine(t: Task): string {
@@ -150,15 +173,44 @@ function cmdAdd(ctx: Ctx, args: string[], opts: Record<string, unknown>): Out {
 function cmdList(ctx: Ctx, opts: Record<string, unknown>): Out {
   const statuses = splitList(opts.status as string | undefined);
   for (const s of statuses) if (!isStatus(s)) throw new LidaError(`unknown status: ${s}`);
-  const wanted: Status[] = statuses.length ? (statuses as Status[]) : opts.all ? [...STATUSES] : OPEN_STATUSES;
-  const tasks = ctx.store.list()
+  const wanted: Status[] = statuses.length ? (statuses as Status[]) : opts.all || opts.stale ? [...STATUSES] : OPEN_STATUSES;
+  const archived = opts.all && !opts.stale ? ctx.store.listArchived() : [];
+  const isArchived = new Set(archived);
+  const tasks = [...ctx.store.list(), ...archived]
     .filter((t) => wanted.includes(t.meta.status))
     .filter((t) => !opts.source || t.meta.source === opts.source)
     .filter((t) => !opts.repo || t.meta.repos.includes(opts.repo as string))
-    .sort((a, b) => a.meta.priority - b.meta.priority || a.meta.id.localeCompare(b.meta.id));
+    .sort(byPriority);
+  if (opts.stale) return listStale(ctx, tasks, parseCount(opts.days, "--days", STALE_DAYS, 1));
   return {
-    human: tasks.length ? tasks.map(oneLine).join("\n") : "No tasks.",
-    data: tasks.map((t) => t.meta),
+    human: tasks.length ? tasks.map((t) => oneLine(t) + (isArchived.has(t) ? "  (archived)" : "")).join("\n") : "No tasks.",
+    data: tasks.map((t) => (isArchived.has(t) ? { ...t.meta, archived: true } : t.meta)),
+  };
+}
+
+/**
+ * Finished tasks whose worktrees are still on disk, and tasks in progress with no activity for
+ * `days` days. A commit in a worktree counts as activity, even if nothing was noted in lida.
+ */
+function listStale(ctx: Ctx, tasks: Task[], days: number): Out {
+  const cutoff = addDays(today(), -days);
+  const stale = tasks.flatMap((task) => {
+    const { id, repos, status, updated } = task.meta;
+    const worktrees = existingWorktrees(ctx.config, repos, id);
+    if (status === "done" || status === "dropped") {
+      return worktrees.length ? [{ task, reason: "worktrees", worktrees, last_activity: finishedOn(task) }] : [];
+    }
+    if (status !== "doing") return [];
+    const commits = worktrees.map((repo) => lastCommitDate(ctx.config, repo, id) ?? "");
+    const last = [updated.slice(0, 10), ...commits].sort().at(-1) as string;
+    return last <= cutoff ? [{ task, reason: "inactive", worktrees, last_activity: last || null }] : [];
+  });
+  const why = (s: (typeof stale)[number]) => (s.reason === "worktrees"
+    ? `worktrees still in ${s.worktrees.join(", ")}: lida clean ${s.task.meta.id}`
+    : `no activity since ${s.last_activity ?? "(unknown)"}`);
+  return {
+    human: stale.length ? stale.map((s) => `${oneLine(s.task)}\n    ${why(s)}`).join("\n") : "Nothing stale.",
+    data: stale.map(({ task, ...rest }) => ({ ...task.meta, ...rest })),
   };
 }
 
@@ -193,7 +245,9 @@ function cmdStatus(ctx: Ctx, args: string[]): Out {
   if (from === status) return { human: `${task.meta.id} is already ${status}.`, data: task.meta };
   task.meta.status = status;
   touch(task, `status: ${from} -> ${status}`);
-  save(ctx, task, `status ${task.meta.id} ${status}`);
+  // An archived task that is reopened goes back to tasks/, where the open ones live.
+  const moved = OPEN_STATUSES.includes(status) ? ctx.store.restore(task.meta.id) : [];
+  save(ctx, task, `status ${task.meta.id} ${status}`, moved);
   return { human: `${task.meta.id}: ${from} -> ${status}`, data: task.meta };
 }
 
@@ -407,7 +461,7 @@ function openDay(ctx: Ctx, reopen = true): { day: Day; created: boolean; warning
   if (prev && !prev.closed) warnings.push(`${prev.date} was not closed (lida day close).`);
   const carried = ctx.store.list()
     .filter((t) => t.meta.status === "today" || t.meta.status === "doing")
-    .sort((a, b) => a.meta.priority - b.meta.priority || a.meta.id.localeCompare(b.meta.id))
+    .sort(byPriority)
     .map((t) => t.meta.id);
   const day: Day = {
     date, opened: nowIso(), closed: null, carried_over: carried,
@@ -506,6 +560,60 @@ function cmdPlan(ctx: Ctx, args: string[]): Out {
   };
 }
 
+// ---------------------------------------------------------------- archive and stats
+
+function cmdArchive(ctx: Ctx, opts: Record<string, unknown>): Out {
+  const cutoff = addDays(today(), -parseCount(opts.days, "--days", ARCHIVE_DAYS, 0));
+  const archived: Task[] = [];
+  const skipped: { task: Task; worktrees: string[] }[] = [];
+  const paths: string[] = [];
+  for (const task of ctx.store.list()) {
+    const finished = finishedOn(task);
+    if (!finished || finished >= cutoff) continue;
+    // Its worktrees would be forgotten: they have to be cleaned first.
+    const worktrees = existingWorktrees(ctx.config, task.meta.repos, task.meta.id);
+    if (worktrees.length) {
+      skipped.push({ task, worktrees });
+      continue;
+    }
+    paths.push(...ctx.store.archive(task.meta.id, finished.slice(0, 4)));
+    archived.push(task);
+  }
+  if (archived.length) {
+    commit(ctx.store.home, paths.map((p) => ctx.store.rel(p)), `lida: archive ${archived.length} task(s)`);
+  }
+  return {
+    human: [
+      archived.length ? `Archived ${archived.length} task(s):` : "Nothing to archive.",
+      ...archived.map((t) => `  ${oneLine(t)}`),
+      ...skipped.map((s) =>
+        `warning: ${s.task.meta.id} was kept, it still has worktrees in ${s.worktrees.join(", ")}: lida clean ${s.task.meta.id}`),
+    ].join("\n"),
+    data: {
+      archived: archived.map((t) => t.meta),
+      skipped: skipped.map((s) => ({ ...s.task.meta, worktrees: s.worktrees })),
+    },
+  };
+}
+
+function cmdStats(ctx: Ctx, opts: Record<string, unknown>): Out {
+  const count = parseCount(opts.weeks, "--weeks", STATS_WEEKS, 1);
+  const current = weekStart(today());
+  const done = new Map<string, number>();
+  for (let i = count - 1; i >= 0; i--) done.set(addDays(current, -7 * i), 0);
+  for (const task of [...ctx.store.list(), ...ctx.store.listArchived()]) {
+    const finished = task.meta.status === "done" ? finishedOn(task) : null;
+    const week = finished && weekStart(finished);
+    if (week && done.has(week)) done.set(week, done.get(week)! + 1);
+  }
+  const weeks = [...done].map(([week, n]) => ({ week, done: n }));
+  const total = weeks.reduce((sum, w) => sum + w.done, 0);
+  return {
+    human: ["Tasks done per week (week starting on):", ...weeks.map((w) => `  ${w.week}  ${w.done}`), `Total: ${total}`].join("\n"),
+    data: { weeks, total },
+  };
+}
+
 // ---------------------------------------------------------------- sources and import
 
 function cmdSources(ctx: Ctx, opts: Record<string, unknown>): Out {
@@ -586,6 +694,9 @@ export function main(argv: string[]): number {
         json: { type: "boolean" },
         help: { type: "boolean", short: "h" },
         all: { type: "boolean" },
+        stale: { type: "boolean" },
+        days: { type: "string" },
+        weeks: { type: "string" },
         repos: { type: "string" },
         repo: { type: "string" },
         parent: { type: "string" },
@@ -627,6 +738,8 @@ export function main(argv: string[]): number {
       link: () => cmdLink(ctx, args, values),
       clean: () => cmdClean(ctx, args, values),
       day: () => cmdDay(ctx, args, values),
+      archive: () => cmdArchive(ctx, values),
+      stats: () => cmdStats(ctx, values),
       sources: () => cmdSources(ctx, values),
       import: () => cmdImport(ctx, args, values),
     };

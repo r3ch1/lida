@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { type Task, ID_RE, formatId, parseTask, serializeTask } from "./task.ts";
 import { LidaError } from "./util.ts";
@@ -13,8 +13,20 @@ export class Store {
     return join(this.home, "tasks");
   }
 
+  get archiveDir(): string {
+    return join(this.home, "archive");
+  }
+
+  /** Where the task's file is: tasks/, or archive/<year>/ once archived. A new task goes to tasks/. */
   taskPath(id: string): string {
-    return join(this.tasksDir, `${id}.md`);
+    const path = join(this.tasksDir, `${id}.md`);
+    if (existsSync(path)) return path;
+    return this.archiveYears().map((y) => join(this.archiveDir, y, `${id}.md`)).find((p) => existsSync(p)) ?? path;
+  }
+
+  private archiveYears(): string[] {
+    if (!existsSync(this.archiveDir)) return [];
+    return readdirSync(this.archiveDir, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name).sort();
   }
 
   rel(path: string): string {
@@ -35,7 +47,7 @@ export class Store {
       }
     };
     walk(this.tasksDir);
-    walk(join(this.home, "archive"));
+    walk(this.archiveDir);
     return nums;
   }
 
@@ -53,6 +65,7 @@ export class Store {
     return parseTask(readFileSync(path, "utf8"), `${id}.md`);
   }
 
+  /** Writes the task where it already lives, so an archived task stays archived. */
   write(task: Task): string {
     mkdirSync(this.tasksDir, { recursive: true });
     const path = this.taskPath(task.meta.id);
@@ -60,12 +73,40 @@ export class Store {
     return path;
   }
 
+  /** The tasks in tasks/. Archived ones are only in listArchived(). */
   list(): Task[] {
-    if (!existsSync(this.tasksDir)) return [];
-    return readdirSync(this.tasksDir)
+    return this.readDir(this.tasksDir);
+  }
+
+  listArchived(): Task[] {
+    return this.archiveYears().flatMap((y) => this.readDir(join(this.archiveDir, y)));
+  }
+
+  private readDir(dir: string): Task[] {
+    if (!existsSync(dir)) return [];
+    return readdirSync(dir)
       .filter((f) => ID_RE.test(f.replace(/\.md$/, "")) && f.endsWith(".md"))
       .sort()
-      .map((f) => parseTask(readFileSync(join(this.tasksDir, f), "utf8"), f));
+      .map((f) => parseTask(readFileSync(join(dir, f), "utf8"), f));
+  }
+
+  /** Moves a task to archive/<year>/. Returns the old and the new path, both needed in the commit. */
+  archive(id: string, year: string): string[] {
+    return this.move(id, join(this.archiveDir, year));
+  }
+
+  /** Moves an archived task back to tasks/. Returns the paths it touched: none if it was not archived. */
+  restore(id: string): string[] {
+    return this.move(id, this.tasksDir);
+  }
+
+  private move(id: string, dir: string): string[] {
+    const from = this.taskPath(id);
+    const to = join(dir, `${id}.md`);
+    if (from === to) return [];
+    mkdirSync(dir, { recursive: true });
+    renameSync(from, to);
+    return [from, to];
   }
 }
 

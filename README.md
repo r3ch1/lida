@@ -42,7 +42,8 @@ lida clean 1                      # after the merge: remove the worktrees, keep 
 | --- | --- |
 | `lida init` | Create the data directory, an example `config.yaml` and the git repo |
 | `lida add "title" [--repos a,b] [--parent LD-x] [--priority 1-4] [--context "text"]` | Create a manual task |
-| `lida list [--status s,s] [--source s] [--repo r] [--all]` | List tasks (open ones by default), sorted by priority |
+| `lida list [--status s,s] [--source s] [--repo r] [--all]` | List tasks (open ones by default), sorted by priority. `--all` adds finished and archived ones |
+| `lida list --stale [--days n]` | List finished tasks whose worktrees are still on disk, and tasks in progress with no activity (in lida or in commits) for `n` days, 7 by default |
 | `lida show <id>` | Show a task |
 | `lida status <id> <status>` | Change status: `backlog`, `today`, `doing`, `blocked`, `done`, `dropped` |
 | `lida note <id> "text"` | Append a line to the task log |
@@ -54,6 +55,8 @@ lida clean 1                      # after the merge: remove the worktrees, keep 
 | `lida clean <id> [--force]` | Remove the worktrees of a done or dropped task, keeping the branch |
 | `lida day open` | Open today's file and list what was carried over |
 | `lida day close [--summary "text"]` | Record what was done, what continues and what is blocked |
+| `lida archive [--days n]` | Move tasks finished more than `n` days ago (30 by default) to `archive/<year>/`. Tasks that still have worktrees are kept |
+| `lida stats [--weeks n]` | Count the tasks done per week, for the last `n` weeks (8 by default) |
 | `lida sources [--profile p]` | List the configured sources, all or those of a profile |
 | `lida import <file.json \| -> [--source s]` | Create or update tasks from a source's output (`-` reads stdin) |
 | `lida schema` | Print the JSON Schema of the import format |
@@ -131,8 +134,11 @@ Only the fields of the schema reach `~/lida`. Keep `description` a short summary
     LD-0001.md     # one task per file
   days/
     2026-12-17.md  # daily plan and wrap-up (lists in the frontmatter)
-  archive/         # old finished tasks
+  archive/
+    2026/          # tasks finished more than 30 days ago
 ```
+
+An archived task keeps its id, and commands that take an id still find it. Reopening it (`lida status <id> backlog`) moves it back to `tasks/`. See [decision 0003](docs/decisions/0003-archive-is-a-command.md).
 
 Task files can hold client information pulled from the sources, so keep `~/lida` local and don't add a remote.
 

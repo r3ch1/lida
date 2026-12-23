@@ -12,4 +12,7 @@ Use only the `lida` CLI to read or change tasks, always with `--json`. Talk to t
    - If its `source` is not `manual`, ask whether to post a progress comment at the source. Draft it from the task log, in the source's `language` (from `lida sources --json`; without one, in the user's language), and only send it after the user approves the text: for an adapter, the request is `{"op": "comment", "source": <the source object from lida sources --json>, "external_id": "<external_id>", "comment": "<approved text>"}`; for a skill, its `comment` operation. The operation is optional: if the source does not support it, say so. On success, `lida note <id> "progress comment sent: <url or short summary>"`.
 3. Ask for one or two lines about the day (optional) and run `lida day close --summary "<text>" --json` with the user's words exactly as given: do not rewrite, expand or translate them. If they give none, leave `--summary` out.
 4. Show the result: done, continues and blocked.
-5. For done tasks whose worktrees still exist, suggest `lida clean <id>` once the branch is merged. Do not run it without a yes.
+5. Run `lida list --stale --json`:
+   - `reason: worktrees`: finished tasks whose worktrees still exist. Suggest `lida clean <id>` once the branch is merged. Do not run it without a yes.
+   - `reason: inactive`: tasks in progress with no activity since `last_activity`. Mention them in one line each, unless the user already decided about them in step 2.
+6. Run `lida archive --json`. It moves tasks finished more than 30 days ago out of the way and needs no confirmation: nothing is lost, and reopening a task brings it back. Say in one line how many were archived; if none were, say nothing.

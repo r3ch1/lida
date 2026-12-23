@@ -112,7 +112,8 @@ export function planImport(
 
   const tasks = store.list();
   const byKey = new Map<string, Task>();
-  for (const t of tasks) {
+  // Archived tasks count too, or an item the source still lists would come back as a new task.
+  for (const t of [...store.listArchived(), ...tasks]) {
     if (t.meta.external_id !== null) byKey.set(`${t.meta.source}\u0000${t.meta.external_id}`, t);
   }
 

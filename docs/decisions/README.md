@@ -6,6 +6,7 @@ Why lida works the way it does: one short file per decision, numbered in order. 
 | --- | --- | --- | --- |
 | [0001](0001-check-blocked-tasks-every-morning.md) | Check blocked tasks every morning | Accepted | 2026-12-23 |
 | [0002](0002-sources-preview-their-own-actions.md) | Sources preview their own actions | Accepted | 2026-12-23 |
+| [0003](0003-archive-is-a-command.md) | Archive is a command, and the archive stays visible | Accepted | 2026-12-23 |
 
 ## When to write one
 
