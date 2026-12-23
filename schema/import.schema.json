@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "lida import",
+  "description": "What a source returns for the list operation and what lida import accepts: an array of tasks. Only these fields reach the lida data directory; anything else is rejected.",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["source", "external_id", "title"],
+    "properties": {
+      "source": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Id of the source in config.yaml."
+      },
+      "external_id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200,
+        "description": "Id of the item at the source. source + external_id is the key that deduplicates imports."
+      },
+      "title": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 300
+      },
+      "url": {
+        "type": ["string", "null"],
+        "pattern": "^https?://",
+        "description": "Link to the item at the source."
+      },
+      "status": {
+        "type": ["string", "null"],
+        "maxLength": 100,
+        "description": "Status at the source, as the source names it (New, In Progress...). Kept as source_status; it does not change the local status."
+      },
+      "priority": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 4,
+        "description": "1 high to 4 low, mapped by the source. Default 3."
+      },
+      "description": {
+        "type": ["string", "null"],
+        "maxLength": 2000,
+        "description": "A short summary that goes into the task's Context. No personal data (names, e-mails of who opened the ticket)."
+      },
+      "repos_hint": {
+        "type": "array",
+        "items": { "type": "string", "minLength": 1 },
+        "description": "Repo names from config.yaml that the task probably touches."
+      },
+      "blocked_reason": {
+        "type": ["string", "null"],
+        "maxLength": 300,
+        "description": "Set when the item cannot be worked on yet (for example, waiting for approval). A new task with it starts as blocked."
+      }
+    }
+  }
+}

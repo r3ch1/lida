@@ -1,14 +1,16 @@
 #!/usr/bin/env node
-import { existsSync, mkdirSync, realpathSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { type Config, EXAMPLE_CONFIG, loadConfig } from "./config.ts";
 import { type Day, addUnique, previousDay, readDay, writeDay } from "./day.ts";
 import { commit, git } from "./git.ts";
+import { contextOf, formatValue, parseImport, planImport } from "./importer.ts";
+import { IMPORT_SCHEMA } from "./schema.ts";
 import { Store, writeIfMissing } from "./store.ts";
 import {
-  OPEN_STATUSES, STATUSES, type Status, type Task,
-  appendLog, isStatus, newBody, normalizeId, parsePriority, serializeTask,
+  ID_RE, OPEN_STATUSES, STATUSES, type Status, type Task,
+  appendLog, formatId, isStatus, newBody, normalizeId, parsePriority, serializeTask,
 } from "./task.ts";
 import { LidaError, logStamp, nowIso, slugify, today, lidaHome } from "./util.ts";
 import {
@@ -36,6 +38,10 @@ Usage: lida <command> [options] [--json]
   clean <id> [--force]                   remove the worktrees of a finished task, keeping the branch
   day open                               open today's file and list what was left unfinished
   day close [--summary "text"]           record what was done, what continues and what is blocked
+
+  sources [--profile p]                  list the configured sources (all, or those of a profile)
+  import <file.json | -> [--source s]    create or update tasks from a source's output (- reads stdin)
+  schema                                 print the JSON Schema of the import format
 
 Data lives in $LIDA_HOME (default ~/lida). Every command that changes state commits there.
 `;
@@ -288,12 +294,6 @@ function cmdStart(ctx: Ctx, args: string[], opts: Record<string, unknown>): Out 
   return { human: lines.join("\n"), data: { ...task.meta, task_dir: dir, worktrees } };
 }
 
-/** "## Context" text of a task, trimmed. */
-function contextOf(task: Task): string {
-  const m = /^##\s+Context\s*\n([\s\S]*?)(?=^##\s|(?![\s\S]))/m.exec(task.body);
-  return m ? m[1].trim() : "";
-}
-
 function cmdSwitch(ctx: Ctx, args: string[]): Out {
   requireArgs(args, 1, "switch <id>");
   const task = ctx.store.read(normalizeId(args[0]));
@@ -305,7 +305,7 @@ function cmdSwitch(ctx: Ctx, args: string[]): Out {
   const dir = taskDir(ctx.config, id);
   touch(task, "resumed");
   save(ctx, task, `switch ${id}`);
-  const context = contextOf(task);
+  const context = contextOf(task.body);
   const log = task.body.split("\n").filter((l) => l.startsWith("- ")).slice(-5);
   const human = [
     `${id} ${task.meta.title}`,
@@ -506,6 +506,73 @@ function cmdPlan(ctx: Ctx, args: string[]): Out {
   };
 }
 
+// ---------------------------------------------------------------- sources and import
+
+function cmdSources(ctx: Ctx, opts: Record<string, unknown>): Out {
+  const profile = opts.profile as string | undefined;
+  let sources = ctx.config.sources;
+  if (profile) {
+    const ids = ctx.config.profiles[profile];
+    if (!ids) {
+      const known = Object.keys(ctx.config.profiles);
+      throw new LidaError(`unknown profile: ${profile}${known.length ? ` (use ${known.join(", ")})` : ""}`);
+    }
+    const unknown = ids.filter((id) => id !== "manual" && !sources.some((s) => s.id === id));
+    if (unknown.length) throw new LidaError(`profile ${profile} names source(s) not in config.yaml: ${unknown.join(", ")}`);
+    sources = ids.filter((id) => id !== "manual").map((id) => sources.find((s) => s.id === id)!);
+  }
+  const human = sources.length
+    ? sources.map((s) => `${s.id}  ${s.skill ? `skill: ${s.skill}` : `adapter: ${s.adapter}`}`).join("\n")
+    : "No sources configured.";
+  return { human, data: sources.map((s) => ({ ...s, kind: s.skill ? "skill" : "adapter" })) };
+}
+
+function cmdImport(ctx: Ctx, args: string[], opts: Record<string, unknown>): Out {
+  requireArgs(args, 1, "import <file.json | -> [--source s]");
+  const file = args[0];
+  let text: string;
+  try {
+    text = readFileSync(file === "-" ? 0 : file, "utf8");
+  } catch (e) {
+    throw new LidaError(`import: cannot read ${file === "-" ? "stdin" : file}: ${(e as Error).message}`);
+  }
+  const items = parseImport(text);
+  let next = Number(ID_RE.exec(ctx.store.nextId())![1]);
+  const plan = planImport(ctx.store, ctx.config, items, {
+    source: opts.source as string | undefined,
+    newId: () => formatId(next++),
+  });
+  const sources = [...new Set([...items.map((i) => i.source), ...(opts.source ? [opts.source as string] : [])])];
+  if (plan.writes.length) {
+    const paths = plan.writes.map((t) => ctx.store.rel(ctx.store.write(t)));
+    commit(ctx.store.home, paths, `lida: import ${sources.join(",")} (${plan.created.length} new, ${plan.changed.length} changed)`);
+  }
+  const line = (t: Task["meta"]) =>
+    `  ${t.id}  P${t.priority}  ${t.status.padEnd(7)}  ${t.title}${t.source_status ? `  (${t.source_status})` : ""}`;
+  const human = [
+    `Imported ${items.length} item(s) from ${sources.join(", ") || "(none)"}: ` +
+      `${plan.created.length} new, ${plan.changed.length} changed, ${plan.unchanged.length} unchanged, ${plan.gone.length} gone.`,
+    ...(plan.created.length ? ["New:", ...plan.created.map(line)] : []),
+    ...(plan.changed.length ? ["Changed at the source:", ...plan.changed.flatMap((c) => [
+      line(c.task),
+      ...c.changes.map((x) => `      ${x.field}${x.field === "description" ? " changed" : `: ${formatValue(x.from)} -> ${formatValue(x.to)}`}`),
+    ])] : []),
+    ...(plan.gone.length ? ["No longer listed at the source (still open here):", ...plan.gone.map(line)] : []),
+    ...plan.warnings.map((w) => `warning: ${w}`),
+  ];
+  return {
+    human: human.join("\n"),
+    data: {
+      sources,
+      new: plan.created,
+      changed: plan.changed.map((c) => ({ ...c.task, changes: c.changes })),
+      unchanged: plan.unchanged,
+      gone: plan.gone,
+      warnings: plan.warnings,
+    },
+  };
+}
+
 // ---------------------------------------------------------------- main
 
 export function main(argv: string[]): number {
@@ -529,12 +596,17 @@ export function main(argv: string[]): number {
         base: { type: "string" },
         force: { type: "boolean" },
         summary: { type: "string" },
+        profile: { type: "string" },
       },
     });
     json = Boolean(values.json);
     const [cmd, ...args] = positionals;
     if (!cmd || values.help || cmd === "help") {
       process.stdout.write(HELP);
+      return 0;
+    }
+    if (cmd === "schema") {
+      process.stdout.write(`${JSON.stringify(IMPORT_SCHEMA, null, 2)}\n`);
       return 0;
     }
     if (cmd === "init") {
@@ -555,6 +627,8 @@ export function main(argv: string[]): number {
       link: () => cmdLink(ctx, args, values),
       clean: () => cmdClean(ctx, args, values),
       day: () => cmdDay(ctx, args, values),
+      sources: () => cmdSources(ctx, values),
+      import: () => cmdImport(ctx, args, values),
     };
     const handler = handlers[cmd];
     if (!handler) throw new LidaError(`unknown command: ${cmd}. See "lida help".`);

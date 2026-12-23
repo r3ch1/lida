@@ -131,6 +131,8 @@ A CLI é a única que altera arquivos e o git. O agente nunca edita o frontmatte
 | `lida link <id> --repos a,b` | Associa mais repos e cria a branch neles |
 | `lida day open \| close` | Abre ou fecha o arquivo do dia e leva o que não foi concluído para amanhã |
 | `lida clean <id>` | Remove as worktrees de uma tarefa concluída, sem apagar a branch |
+| `lida sources [--profile p]` | Lista as fontes do config (todas ou as de um perfil), para as rotinas montarem o pedido ao adapter |
+| `lida schema` | Imprime o JSON Schema do formato de importação |
 
 Cada comando que muda estado faz um commit automático em `~/lida` (`lida: start LD-0042`). O histórico do git vira a trilha de auditoria.
 
@@ -145,13 +147,16 @@ Em qualquer dos dois, a skill ou o executável fica fora do repo da Lida e pode 
 
 **O contrato é um JSON Schema** publicado no repo (`schema/`). O `lida import` valida toda entrada contra ele e rejeita o que não bater, com uma mensagem dizendo qual item e qual campo estão errados. O `lida schema` imprime o schema, para servir de referência a quem escreve uma skill. O schema também limita o que entra no `~/lida`: só os campos do contrato, nada além.
 
-Cada fonte responde a três operações:
+Cada fonte responde a três operações, mais uma opcional:
 
 | Operação | Entrada | Saída |
 | --- | --- | --- |
 | `list` | o `query` da fonte no config | JSON com uma lista de tarefas normalizadas |
 | `start` | `external_id` + `on_start` | ok ou erro |
 | `done` | `external_id` + `on_done` + texto do comentário | ok ou erro |
+| `comment` (opcional) | `external_id` + texto | ok ou erro, sem mudar o estado; usada no comentário de progresso do `/fim-do-dia` |
+
+No adapter, o pedido vai pelo stdin como `{"op": "list", "source": {...}}`, em que `source` é o bloco da fonte no config (como o `lida sources --json` imprime), mais `external_id` e `comment` quando for o caso. Em caso de falha, o adapter sai com código diferente de zero e a mensagem no stderr. (Adicionado em 2026-12-18.)
 
 **Formato normalizado de `list`**
 
@@ -165,10 +170,15 @@ Cada fonte responde a três operações:
     "status": "New",
     "priority": 2,
     "description": "...",
-    "repos_hint": ["api"]
+    "repos_hint": ["api"],
+    "blocked_reason": null
   }
 ]
 ```
+
+- `blocked_reason` é opcional: uma tarefa nova com ele já entra como `blocked` (caso da aprovação do PO).
+- O `lida import` rejeita o lote inteiro se um item não bater, apontando o item e o campo. Com `--source`, a lista vale como completa para aquela fonte e as tarefas abertas que sumiram aparecem como `gone`. A origem manda em título, link, prioridade, estado na origem (`source_status`) e Context; status local, notas e log nunca são sobrescritos.
+- O validador é próprio (cerca de 70 linhas) e lê o arquivo do `schema/`, então o schema publicado e o que o `import` aceita não divergem. Evita uma dependência a mais.
 
 - De preferência a fonte monta o JSON a partir da API da origem (REST, JSON), e não interpretando texto, que muda com o tempo.
 - `priority` é mapeada para a escala de 1 a 4 dentro de cada fonte.
@@ -252,10 +262,10 @@ São cinco fases, e cada uma já é usável quando termina. A fase 2 já cobre o
 
 JSON Schema do contrato, `lida schema`, `lida import` com validação e deduplicação, e a primeira fonte real: uma skill de Azure já existente ganhando o modo que devolve o formato.
 
-- [ ] Uma entrada fora do schema é rejeitada com mensagem que aponta o item e o campo
-- [ ] Importar duas vezes a mesma lista não duplica tarefas
-- [ ] Item alterado na origem aparece como “alterado” no `/bom-dia`
-- [ ] `/pegar` move o item para o estado de início e `/concluir` comenta e muda o estado final, com confirmação
+- [x] Uma entrada fora do schema é rejeitada com mensagem que aponta o item e o campo
+- [x] Importar duas vezes a mesma lista não duplica tarefas (conferido também com o Azure real em 2026-12-18)
+- [ ] Item alterado na origem aparece como “alterado” no `/bom-dia` (o `import` já devolve o diff por campo; falta rodar a rotina)
+- [ ] `/pegar` move o item para o estado de início e `/concluir` comenta e muda o estado final, com confirmação (adapter pronto; falta o PAT com escrita para testar)
 
 ### Fase 4: segunda fonte e perfis
 

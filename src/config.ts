@@ -58,7 +58,7 @@ profiles:
   personal: [manual]
 
 # External sources. Each points to your own skill or executable, which must
-# return tasks in the lida import format (see "lida schema", coming in phase 3)
+# return tasks in the lida import format (see "lida schema")
 sources: []
 #  - id: azure-work
 #    skill: my-azure-skill        # a skill your agent runs, or:
@@ -119,6 +119,7 @@ export function loadConfig(home: string): Config {
     worktrees_dir: expandHome(r.worktrees_dir ?? DEFAULT_CONFIG.worktrees_dir),
     branch_pattern: r.branch_pattern ?? DEFAULT_CONFIG.branch_pattern,
     profiles: r.profiles ?? {},
-    sources,
+    // adapters are run by the agent's shell, which may quote the path: expand ~ here
+    sources: sources.map((s) => (s.adapter ? { ...s, adapter: expandHome(s.adapter) } : s)),
   };
 }

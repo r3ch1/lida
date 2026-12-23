@@ -4,7 +4,7 @@ Plain-text instructions an agent follows to run the day with lida. They only use
 
 | Routine | What it does |
 | --- | --- |
-| `bom-dia [profile]` | Open the day, show what is open and choose today's tasks |
+| `bom-dia [profile]` | Open the day, import from the sources, show what is open and choose today's tasks |
 | `pegar <id>` | Start a task: branch and worktree in each repo |
 | `concluir <id>` | Check the worktrees, draft the report and mark the task done |
 | `nova "title"` | Create a manual task, optionally derived from another |
