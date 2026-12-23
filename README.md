@@ -89,9 +89,12 @@ sources:
     query: { assigned_to: me, states: [New, Active] }
     on_start: { status: Active }
     on_done:  { status: Resolved, comment: true }
+    language: en                      # comments written at this source are in English
 ```
 
-Everything in the block reaches the source as is, so it can carry its own settings (a map from area to repos, for example). `on_start` and `on_done` work as hooks: lida does not read them, it hands them to the source on `start` and `done`, and the source decides what each key does (change a state, move a card to a list, tick it as complete...). To change what happens when a task starts or ends, change the block, not lida. States such as `Active` vary per project, which is why they live in the config and not in the code.
+Everything in the block reaches the source as is, so it can carry its own settings (a map from area to repos, for example). `on_start` and `on_done` work as hooks: lida does not read them, it hands them to the source on `start` and `done`, and the source decides what each key does (change a state, move a card to a list, tick it as complete...). To change what happens when a task starts or ends, change the block, not lida. Each source documents the keys it accepts and must reject any other, so a typo fails instead of being ignored. States such as `Active` vary per project, which is why they live in the config and not in the code.
+
+`language` is the one key lida itself reads from the block: the routines draft everything that goes to the source (comments, titles of items created there) in that language, while they keep talking to you in yours. Without it, they use the language of the conversation. One project may want comments in English and another in Portuguese.
 
 A source answers three operations, plus an optional fourth. An **adapter** reads one JSON request on stdin and writes JSON on stdout; on failure it exits non-zero with the reason on stderr. `source` is the source's block, as `lida sources --json` prints it:
 
@@ -101,6 +104,8 @@ A source answers three operations, plus an optional fourth. An **adapter** reads
 | `{"op": "start", "source": {...}, "external_id": "1234"}` | `{"ok": true}`, after applying `on_start` |
 | `{"op": "done", "source": {...}, "external_id": "1234", "comment": "text or null"}` | `{"ok": true, "url": "link to the comment"}`, after applying `on_done` |
 | `{"op": "comment", "source": {...}, "external_id": "1234", "comment": "text"}` (optional) | `{"ok": true, "url": "link to the comment"}`, with no status change. Used for progress notes at the end of the day |
+
+`start`, `done` and `comment` also accept `"dry_run": true`. The source then checks the request and its keys and answers `{"ok": true, "dry_run": true, "actions": ["comment on the card", "tick the card as complete"]}`, in plain words, without touching the network. `/concluir` shows that list before asking for your ok, so what you approve is what the source will do, not the agent's reading of the keys. See [decision 0002](docs/decisions/0002-sources-preview-their-own-actions.md).
 
 A **skill** follows the same contract, run by the agent instead of the shell. The output of `list` goes to `lida import`, which validates every item and rejects the whole input, naming the item and the field, if anything is off:
 

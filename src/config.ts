@@ -15,6 +15,8 @@ export interface SourceConfig {
   query?: Record<string, unknown>;
   on_start?: Record<string, unknown>;
   on_done?: Record<string, unknown>;
+  /** Language of what is written at the source (comments, titles), such as en or pt-BR. Read by the routines. */
+  language?: string;
 }
 
 /** A repo tasks can use. In config.yaml it is either a path or { path, copy }. */
@@ -66,6 +68,7 @@ sources: []
 #    query: { assigned_to: me, states: [New, In Progress, On Hold] }
 #    on_start: { status: In Progress }
 #    on_done:  { status: Ready For Testing, comment: true }
+#    language: en                 # what lida writes at the source (comments) is in this language
 `;
 
 function parseRepo(name: string, value: unknown): RepoConfig {
@@ -112,6 +115,9 @@ export function loadConfig(home: string): Config {
     const kinds = [s.skill, s.adapter].filter((v) => typeof v === "string" && v.trim());
     if (kinds.length !== 1) {
       throw new LidaError(`config.yaml: source "${s.id}" needs exactly one of "skill" or "adapter"`);
+    }
+    if (s.language !== undefined && (typeof s.language !== "string" || !/^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/.test(s.language))) {
+      throw new LidaError(`config.yaml: "language" of source "${s.id}" must be a language code such as en or pt-BR`);
     }
   }
   return {

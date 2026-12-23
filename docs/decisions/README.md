@@ -5,6 +5,7 @@ Why lida works the way it does: one short file per decision, numbered in order. 
 | # | Decision | Status | Date |
 | --- | --- | --- | --- |
 | [0001](0001-check-blocked-tasks-every-morning.md) | Check blocked tasks every morning | Accepted | 2026-12-23 |
+| [0002](0002-sources-preview-their-own-actions.md) | Sources preview their own actions | Accepted | 2026-12-23 |
 
 ## When to write one
 

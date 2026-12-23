@@ -42,7 +42,7 @@ beforeEach(() => {
     "sources:",
     "  - id: azure", "    adapter: ~/bin/azure-tasks", "    query: { assigned_to: me }",
     "    on_start: { status: In Progress }", "    on_done: { status: Resolved, comment: true }",
-    "  - id: trello", "    skill: my-trello",
+    "  - id: trello", "    skill: my-trello", "    language: pt-BR",
     "",
   ].join("\n"));
 });
@@ -208,9 +208,13 @@ test("lida sources lists all sources or those of a profile", () => {
   assert.deepEqual(all.map((s: { id: string; kind: string }) => [s.id, s.kind]), [["azure", "adapter"], ["trello", "skill"]]);
   assert.deepEqual(all[0].on_done, { status: "Resolved", comment: true });
   assert.ok(!all[0].adapter.startsWith("~"), "adapter path is expanded");
+  assert.equal(all[1].language, "pt-BR");
   assert.deepEqual(json(["sources", "--profile", "work"]).map((s: { id: string }) => s.id), ["azure"]);
   const bad = lida(["sources", "--profile", "nope"]);
   assert.match(bad.err, /unknown profile: nope \(use work, side\)/);
+  const cfg = join(home, "config.yaml");
+  writeFileSync(cfg, readFileSync(cfg, "utf8").replace("language: pt-BR", "language: portuguese"));
+  assert.match(lida(["sources"]).err, /"language" of source "trello" must be a language code/);
 });
 
 // ---------------------------------------------------------------- body helpers
@@ -243,6 +247,23 @@ test("the example adapter's list output goes through lida import, and start and 
     assert.deepEqual(JSON.parse(res.stdout), { ok: true });
   }
   assert.equal(run({ op: "start", source }).status, 1);
+});
+
+test("the example adapter previews with dry_run and rejects keys it does not know", () => {
+  const adapter = join(import.meta.dirname, "..", "examples", "static-adapter.mjs");
+  const run = (req: object) => spawnSync(process.execPath, [adapter], { encoding: "utf8", input: JSON.stringify(req) });
+  const source = { id: "azure", on_done: { status: "Done", comment: true } };
+
+  const preview = run({ op: "done", source, external_id: "7", comment: "all good", dry_run: true });
+  assert.equal(preview.status, 0, preview.stderr);
+  assert.deepEqual(JSON.parse(preview.stdout), {
+    ok: true, dry_run: true, actions: ['comment on 7', 'set the status of 7 to "Done"'],
+  });
+  assert.equal(preview.stderr, "", "a dry run does nothing");
+
+  const typo = run({ op: "done", source: { id: "azure", on_done: { statuss: "Done" } }, external_id: "7", dry_run: true });
+  assert.equal(typo.status, 1);
+  assert.match(typo.stderr, /on_done\.statuss is not a key of this source/);
 });
 
 test("headings in a description stay inside the Context section, so a re-import finds no change", () => {
