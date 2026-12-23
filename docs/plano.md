@@ -240,6 +240,8 @@ Uma tarefa usa o mesmo nome de branch em todos os repos associados, cada um com 
 
 São cinco fases, e cada uma já é usável quando termina. A fase 2 já cobre o dia a dia com tarefas manuais, antes de qualquer integração.
 
+Desde 2026-12-23, o trabalho pendente vive nas [issues do GitHub](https://github.com/r3ch1/lida/issues), com um milestone por fase e labels de prioridade. Este plano guarda o porquê e os critérios de cada fase; cada critério aberto aponta para a sua issue, e o checkbox é marcado quando ela fecha.
+
 ### Fase 1: núcleo da CLI
 
 `lida init`, `add`, `list`, `show`, `status`, `note`, `done`, leitura do config e commit automático.
@@ -256,7 +258,7 @@ São cinco fases, e cada uma já é usável quando termina. A fase 2 já cobre o
 - [x] Rodar `lida start` duas vezes não quebra nada
 - [x] Duas tarefas em `doing` ao mesmo tempo, com `lida switch` entre elas
 - [x] Um dia completo com tarefas manuais, do `/bom-dia` ao `/fim-do-dia`, sem editar arquivo à mão (validado no Claude Code em 2026-12-18)
-- [ ] As rotinas funcionam em pelo menos dois agentes diferentes (Claude Code validado; falta o segundo, por exemplo o Codex)
+- [ ] As rotinas funcionam em pelo menos dois agentes diferentes (Claude Code validado; falta o segundo, por exemplo o Codex: [#1](https://github.com/r3ch1/lida/issues/1))
 
 ### Fase 3: importação e primeira fonte
 
@@ -264,21 +266,21 @@ JSON Schema do contrato, `lida schema`, `lida import` com validação e deduplic
 
 - [x] Uma entrada fora do schema é rejeitada com mensagem que aponta o item e o campo
 - [x] Importar duas vezes a mesma lista não duplica tarefas (conferido também com o Azure real em 2026-12-18)
-- [ ] Item alterado na origem aparece como “alterado” no `/bom-dia` (o `import` já devolve o diff por campo; falta rodar a rotina)
-- [ ] `/pegar` move o item para o estado de início e `/concluir` comenta e muda o estado final, com confirmação (adapter pronto; falta o PAT com escrita para testar)
+- [ ] Item alterado na origem aparece como “alterado” no `/bom-dia` (o `import` já devolve o diff por campo; falta ver no uso real: [#2](https://github.com/r3ch1/lida/issues/2))
+- [ ] `/pegar` move o item para o estado de início e `/concluir` comenta e muda o estado final, com confirmação (`/pegar` validado em uso real em 2026-12-23; foi ele que mostrou o problema da decisão [0001](decisions/0001-check-blocked-tasks-every-morning.md). Falta o `/concluir`: [#3](https://github.com/r3ch1/lida/issues/3))
 
 ### Fase 4: segunda fonte e perfis
 
 Fonte do Trello e `/bom-dia <perfil>`.
 
-- [ ] Trello entra só pelo config e pela skill ou executável, sem mudar a CLI nem as rotinas
-- [ ] Uma fonte fora do ar não impede o `/bom-dia` de mostrar as outras
+- [x] Trello entra só pelo config e pela skill ou executável, sem mudar a CLI nem as rotinas (2026-12-23: Trello e GitHub Issues entraram só com um adapter cada e um bloco no config)
+- [ ] Uma fonte fora do ar não impede o `/bom-dia` de mostrar as outras ([#4](https://github.com/r3ch1/lida/issues/4))
 
 ### Fase 5: acabamento
 
-Arquivamento das concluídas, `lida stats` simples (concluídas por semana) e documentação no README.
+Arquivamento das concluídas ([#5](https://github.com/r3ch1/lida/issues/5)), `lida stats` simples, concluídas por semana ([#6](https://github.com/r3ch1/lida/issues/6)), e documentação no README. Também: `lida list --stale` ([#8](https://github.com/r3ch1/lida/issues/8)), binário com Bun ([#9](https://github.com/r3ch1/lida/issues/9)) e tradução deste plano ([#10](https://github.com/r3ch1/lida/issues/10)).
 
-- [ ] Uma semana de uso real sem precisar corrigir arquivo à mão
+- [ ] Uma semana de uso real sem precisar corrigir arquivo à mão ([#7](https://github.com/r3ch1/lida/issues/7))
 
 ## Decisões
 
@@ -327,7 +329,7 @@ Fragilidades conhecidas e como resolver:
 
 - **Exige Node 22.18 ou mais**, por causa da execução direta de `.ts`. Num Node 20 a CLI não sobe. Resolver fixando a versão do Node (por exemplo no Nix) ou com o build abaixo.
 - **Depende do `npm install`** para a biblioteca `yaml`.
-- **Saída para as duas, se incomodar: compilar com Bun.** O `bun build --compile` gera um executável único por plataforma, com o runtime embutido, sem precisar de Node nem de `node_modules` na máquina. É o que o Backlog.md faz: o `package.json` dele aponta um pacote por plataforma (`backlog.md-linux-x64`, `-darwin-arm64`, `-windows-x64`...) e o `scripts/build.ts` gera cada binário com o Bun. Para a Lida seria um script `build` e, no máximo, cuidar das APIs do Node que o Bun ainda não cobre (a Lida só usa `fs`, `child_process` e `util.parseArgs`). O código não muda.
+- **Saída para as duas, se incomodar: compilar com Bun.** O `bun build --compile` gera um executável único por plataforma, com o runtime embutido, sem precisar de Node nem de `node_modules` na máquina. É o que o Backlog.md faz: o `package.json` dele aponta um pacote por plataforma (`backlog.md-linux-x64`, `-darwin-arm64`, `-windows-x64`...) e o `scripts/build.ts` gera cada binário com o Bun. Para a Lida seria um script `build` e, no máximo, cuidar das APIs do Node que o Bun ainda não cobre (a Lida só usa `fs`, `child_process` e `util.parseArgs`). O código não muda. ([#9](https://github.com/r3ch1/lida/issues/9))
 
 ## Projetos semelhantes (referência)
 
@@ -356,5 +358,5 @@ O padrão geral: quem prioriza iterar rápido e integrar com agentes usa TypeScr
 | Status local e status na origem se desencontram | A origem manda no status. O `/bom-dia` mostra a divergência e pergunta qual vale |
 | Comentário enviado errado para o cliente | Toda escrita na origem, exceto o `start`, passa por confirmação com o texto visível |
 | Rotinas presas a um agente | Rotinas em texto simples, versionadas no repo, que só usam a CLI e as fontes do config. Testar em pelo menos dois agentes |
-| Worktrees esquecidas ocupando disco | `/fim-do-dia` sugere `lida clean` e o `lida list --stale` mostra as antigas |
+| Worktrees esquecidas ocupando disco | `/fim-do-dia` sugere `lida clean` e o `lida list --stale` mostra as antigas ([#8](https://github.com/r3ch1/lida/issues/8)) |
 | Escopo crescer até virar uma plataforma | Nada de interface fora do MVP. Cada fase precisa estar em uso antes de começar a seguinte |
