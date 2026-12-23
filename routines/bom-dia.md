@@ -9,7 +9,7 @@ Use only the `lida` CLI to read or change tasks, always with `--json`, and never
 1. Run `lida day open --json`. If `warnings` is not empty (for example, yesterday was not closed), mention it in one line.
 2. Show the panel of what is in progress: `doing` from that output, one line per task (id, priority, title, repos).
 3. Import from the sources. Run `lida sources --profile <profile> --json` (without a profile, `lida sources --json`). For each source in the result, one at a time:
-   - `kind: adapter`: write the request `{"op": "list", "source": <the source object>}` to a temporary file and run `<adapter> < request.json | lida import - --source <id> --json`.
+   - `kind: adapter`: write the request `{"op": "list", "source": <the source object>}` to a temporary file and run `<adapter> < request.json > list.json`. If the adapter exits with anything other than 0, the source failed, whatever it wrote to stdout: do not import it. Otherwise run `lida import list.json --source <id> --json`. Never pipe the adapter straight into `lida import`: the pipe hides the adapter's exit code, and a failed adapter that printed `[]` would report every task of the source as gone.
    - `kind: skill`: run that skill (or prompt) asking for its lida `list` output, with the source's `query`. Save the JSON it returns, exactly as returned, to a temporary file and run `lida import <file> --source <id> --json`. Do not fix, fill in or reshape the JSON yourself: if it is wrong, the import must reject it.
    - If the source fails or the import is rejected, say in one line that the source is unavailable, with the error, and go on with the next one. One source must never stop the routine.
    - Keep `new`, `changed`, `gone` and `warnings` of each import for step 4.
