@@ -6,7 +6,7 @@ Run the lida end-of-day routine.
 
 Use only the `lida` CLI to read or change tasks, always with `--json`. Talk to the user in their language.
 
-1. Run `lida list --status today,doing,blocked --json` and `lida list --status done --json`. Show three groups: done today (status `done` with `updated` today), in progress (`today` and `doing`) and blocked.
+1. Run `lida list --status today,doing,blocked --json` and `lida list --status done --json`. Show three groups: done today (status `done` with `finished` today; not `updated`, which later changes also move), in progress (`today` and `doing`) and blocked.
 2. For each task in progress, ask whether it continues tomorrow.
    - If not, ask what happens to it: back to the backlog (`lida status <id> backlog`), blocked (`lida status <id> blocked` plus `lida note <id> "Waiting for: <item>; <item>; review on <YYYY-MM-DD>"`, which `bom-dia` checks every morning) or dropped (`lida status <id> dropped`).
    - If its `source` is not `manual`, ask whether to post a progress comment at the source. Draft it from the task log, in the source's `language` (from `lida sources --json`; without one, in the user's language), and only send it after the user approves the text: for an adapter, the request is `{"op": "comment", "source": <the source object from lida sources --json>, "external_id": "<external_id>", "comment": "<approved text>"}`; for a skill, its `comment` operation. The operation is optional: if the source does not support it, say so. On success, `lida note <id> "progress comment sent: <url or short summary>"`.

@@ -173,3 +173,15 @@ test("bad --days and --weeks are rejected", () => {
     assert.match(r.err, /invalid --(days|weeks)/);
   }
 });
+
+test("done today means finished today, not changed today", () => {
+  json("add", "Done yesterday");
+  json("add", "Done today");
+  json("done", "1");
+  backdate("LD-0001", daysAgo(1));
+  json("done", "2");
+  json("note", "1", "a note today");
+  assert.deepEqual(json("day", "close").done, ["LD-0002"]);
+  const finished = json("list", "--status", "done").map((t: { finished: string }) => t.finished);
+  assert.deepEqual(finished, [daysAgo(1), today()]);
+});

@@ -4,7 +4,7 @@ A local-first personal backlog for working with AI coding agents: Claude Code, C
 
 *Lida* is Brazilian Portuguese for the daily work on a farm. "Vou pra lida" means "off to work".
 
-> **Status:** early. Phases 1 to 3 of 5 (core CLI, worktrees, daily routine, import from sources) are done. See the [roadmap](#roadmap).
+> **Status:** early. The core of all five phases is in place; what is left is mostly validation in real use. See the [roadmap](#roadmap).
 
 ## How it works
 
@@ -42,7 +42,7 @@ lida clean 1                      # after the merge: remove the worktrees, keep 
 | --- | --- |
 | `lida init` | Create the data directory, an example `config.yaml` and the git repo |
 | `lida add "title" [--repos a,b] [--parent LD-x] [--priority 1-4] [--context "text"]` | Create a manual task |
-| `lida list [--status s,s] [--source s] [--repo r] [--all]` | List tasks (open ones by default), sorted by priority. `--all` adds finished and archived ones |
+| `lida list [--status s,s] [--source s] [--repo r] [--all]` | List tasks (open ones by default), sorted by priority. `--all` adds finished and archived ones. In `--json`, finished tasks carry the date in `finished` |
 | `lida list --stale [--days n]` | List finished tasks whose worktrees are still on disk, and tasks in progress with no activity (in lida or in commits) for `n` days, 7 by default |
 | `lida show <id>` | Show a task |
 | `lida status <id> <status>` | Change status: `backlog`, `today`, `doing`, `blocked`, `done`, `dropped` |
@@ -147,8 +147,8 @@ Task files can hold client information pulled from the sources, so keep `~/lida`
 1. **Core CLI** (done): `init`, `add`, `list`, `show`, `status`, `note`, `done`, auto-commit.
 2. **Git and manual routine** (done): `start` (branch and worktree per repo), `switch`, `link`, `clean`, `day open/close`, `plan`, and the agent routines.
 3. **Import and first source** (done): the JSON Schema, `import` with validation and deduplication, `sources`, and the first real source (an Azure DevOps adapter kept outside this repo).
-4. **Second source and profiles:** the Trello adapter, and morning plans per profile.
-5. **Polish:** archiving, simple stats, docs.
+4. **Second source and profiles** (in use): Trello and GitHub Issues adapters, kept outside this repo, and morning plans per profile. Left: checking that a source that is down does not stop the morning plan.
+5. **Polish** (in progress): `archive`, `stats` and `list --stale` are done. Left: a full week of real use and, optionally, a single binary and the plan in English.
 
 The detailed plan is in [docs/plano.md](docs/plano.md), in Portuguese for now.
 

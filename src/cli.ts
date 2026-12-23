@@ -184,7 +184,10 @@ function cmdList(ctx: Ctx, opts: Record<string, unknown>): Out {
   if (opts.stale) return listStale(ctx, tasks, parseCount(opts.days, "--days", STALE_DAYS, 1));
   return {
     human: tasks.length ? tasks.map((t) => oneLine(t) + (isArchived.has(t) ? "  (archived)" : "")).join("\n") : "No tasks.",
-    data: tasks.map((t) => (isArchived.has(t) ? { ...t.meta, archived: true } : t.meta)),
+    data: tasks.map((t) => {
+      const finished = finishedOn(t);
+      return { ...t.meta, ...(finished ? { finished } : {}), ...(isArchived.has(t) ? { archived: true } : {}) };
+    }),
   };
 }
 
@@ -505,7 +508,7 @@ function cmdDayClose(ctx: Ctx, opts: Record<string, unknown>): Out {
   const date = day.date;
   const tasks = ctx.store.list();
   const ids = (pred: (t: Task) => boolean) => tasks.filter(pred).map((t) => t.meta.id);
-  day.done = ids((t) => t.meta.status === "done" && t.meta.updated.startsWith(date));
+  day.done = ids((t) => t.meta.status === "done" && finishedOn(t) === date);
   day.pending = ids((t) => t.meta.status === "today" || t.meta.status === "doing");
   day.blocked = ids((t) => t.meta.status === "blocked");
   if (typeof opts.summary === "string") day.summary = opts.summary.trim() || null;

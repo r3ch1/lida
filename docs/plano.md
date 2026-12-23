@@ -226,7 +226,8 @@ Cria uma tarefa manual ou derivada de outra (`--parent`). Por padrão fica só l
 1. Mostra o que foi concluído, o que está em andamento e o que está bloqueado.
 2. Para cada tarefa em andamento, pergunta se ela segue amanhã e se deve receber um comentário de progresso na origem.
 3. `lida day close` escreve o resumo e prepara o arquivo do dia seguinte com as pendentes.
-4. Sugere `lida clean` para as tarefas concluídas com PR já mergeado.
+4. Com o `lida list --stale`, sugere `lida clean` para as concluídas com PR já mergeado e aponta as tarefas paradas.
+5. `lida archive` arquiva as concluídas há mais de 30 dias, sem pedir confirmação.
 
 ## Branches e worktrees multi-repo
 
@@ -270,19 +271,22 @@ JSON Schema do contrato, `lida schema`, `lida import` com validação e deduplic
 - [x] Uma entrada fora do schema é rejeitada com mensagem que aponta o item e o campo
 - [x] Importar duas vezes a mesma lista não duplica tarefas (conferido também com o Azure real em 2026-12-18)
 - [ ] Item alterado na origem aparece como “alterado” no `/bom-dia` (o `import` já devolve o diff por campo; falta ver no uso real: [#2](https://github.com/r3ch1/lida/issues/2))
-- [ ] `/pegar` move o item para o estado de início e `/concluir` comenta e muda o estado final, com confirmação (`/pegar` validado em uso real em 2026-12-23; foi ele que mostrou o problema da decisão [0001](decisions/0001-check-blocked-tasks-every-morning.md). Falta o `/concluir`: [#3](https://github.com/r3ch1/lida/issues/3))
+- [ ] `/pegar` move o item para o estado de início e `/concluir` comenta e muda o estado final, com confirmação (`/pegar` validado em uso real em 2026-12-23; foi ele que mostrou o problema da decisão [0001](decisions/0001-check-blocked-tasks-every-morning.md). O `/concluir` foi validado no GitHub em 2026-12-23, em três issues: prévia, comentário aprovado, fechamento e link no log. Falta no Azure e no Trello: [#3](https://github.com/r3ch1/lida/issues/3))
 
 ### Fase 4: segunda fonte e perfis
 
 Fonte do Trello e `/bom-dia <perfil>`.
 
 - [x] Trello entra só pelo config e pela skill ou executável, sem mudar a CLI nem as rotinas (2026-12-23: Trello e GitHub Issues entraram só com um adapter cada e um bloco no config)
-- [ ] Uma fonte fora do ar não impede o `/bom-dia` de mostrar as outras ([#4](https://github.com/r3ch1/lida/issues/4))
+- [ ] Uma fonte fora do ar não impede o `/bom-dia` de mostrar as outras (a rotina já confere o código de saída do adapter antes de importar; falta validar com uma fonte fora do ar: [#4](https://github.com/r3ch1/lida/issues/4))
 
 ### Fase 5: acabamento
 
-Arquivamento das concluídas ([#5](https://github.com/r3ch1/lida/issues/5)), `lida stats` simples, concluídas por semana ([#6](https://github.com/r3ch1/lida/issues/6)), e documentação no README. Também: `lida list --stale` ([#8](https://github.com/r3ch1/lida/issues/8)), binário com Bun ([#9](https://github.com/r3ch1/lida/issues/9)) e tradução deste plano ([#10](https://github.com/r3ch1/lida/issues/10)).
+Arquivamento, estatística simples, worktrees esquecidas e documentação no README. Ainda abertos e opcionais: binário com Bun ([#9](https://github.com/r3ch1/lida/issues/9)) e tradução deste plano ([#10](https://github.com/r3ch1/lida/issues/10)).
 
+- [x] `lida archive` tira do caminho as concluídas há mais de 30 dias, sem que o `import` as recrie ([#5](https://github.com/r3ch1/lida/issues/5), decisão [0003](decisions/0003-archive-is-a-command.md))
+- [x] `lida stats` conta as concluídas por semana ([#6](https://github.com/r3ch1/lida/issues/6))
+- [x] `lida list --stale` mostra as worktrees esquecidas e as tarefas paradas ([#8](https://github.com/r3ch1/lida/issues/8))
 - [ ] Uma semana de uso real sem precisar corrigir arquivo à mão ([#7](https://github.com/r3ch1/lida/issues/7))
 
 ## Decisões
